@@ -39,11 +39,16 @@ struct ContentView: View {
         }
         .fileImporter(
             isPresented: $showBundleImporter,
-            allowedContentTypes: [.gtMythosBundle, .zip],
+            allowedContentTypes: [.item, .data, .zip],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                vm.openDirectorBundle(url: url)
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    vm.openDirectorBundle(url: url)
+                }
+            case .failure(let err):
+                vm.showToast("Files error: \(err.localizedDescription)")
             }
         }
     }

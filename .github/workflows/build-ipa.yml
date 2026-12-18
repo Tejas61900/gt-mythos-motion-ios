@@ -55,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.0"
-          TITLE="GT Mythos Motion v2.0.0 — 1-Tap Autonomous 2.5D Metal Studio"
+          TAG="v2.0.1"
+          TITLE="GT Mythos Motion v2.0.1 — Files Import Fix + 1-Tap Studio"
           NOTES="Zero-effort iOS 16+ 2.5D mythological Short renderer for iPhone 14 (A15 Bionic): 1-Tap .gtmythos Director Bundles, 3-Tap Auto-Magic Reels, depth-map 2.5D parallax & dynamic relighting, Vision auto-anchored character motion, Accelerate audio-reactive choreography, 5 GPU transitions, 4-bus offline AVAudioEngine mixing, and CoreText Devanagari karaoke subtitles."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" GTMythosMotion.ipa --clobber

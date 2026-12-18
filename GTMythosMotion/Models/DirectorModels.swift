@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import simd
 
 extension UTType {
-    static let gtMythosBundle = UTType(exportedAs: "com.gtmythos.director-bundle", conformingTo: .zip)
+    static let gtMythosBundle = UTType(filenameExtension: "gtmythos") ?? .data
 }
 
 enum VibePreset: String, CaseIterable, Codable, Identifiable {

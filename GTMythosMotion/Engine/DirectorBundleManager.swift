@@ -34,8 +34,14 @@ enum DirectorBundleManager {
         let workDir = bundlesRoot.appendingPathComponent("bundle_\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
-        let localArchive = workDir.appendingPathComponent(externalURL.lastPathComponent)
-        try FileManager.default.copyItem(at: externalURL, to: localArchive)
+        let localArchive = workDir.appendingPathComponent(externalURL.lastPathComponent.isEmpty ? "bundle.gtmythos" : externalURL.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: externalURL, to: localArchive)
+        } catch {
+            // Fallback for iCloud / Files provider items that prefer coordinated Data read
+            let rawData = try Data(contentsOf: externalURL)
+            try rawData.write(to: localArchive, options: .atomic)
+        }
 
         let unpackedDir = workDir.appendingPathComponent("unpacked", isDirectory: true)
         try MiniZipReader.unzip(archiveURL: localArchive, to: unpackedDir)
@@ -78,6 +84,12 @@ enum DirectorBundleManager {
         }
 
         return LoadedDirectorProject(script: script, workingDirectory: unpackedDir, audioPlan: audioPlan)
+    }
+
+
+    static func loadBundle(fromRemoteURL remoteURL: URL) async throws -> LoadedDirectorProject {
+        let (tempURL, _) = try await URLSession.shared.download(from: remoteURL)
+        return try await loadBundle(from: tempURL)
     }
 
     // MARK: - Mode 2: Auto-Magic Reel (Pick 1–8 Photos + Vibe -> Done)
