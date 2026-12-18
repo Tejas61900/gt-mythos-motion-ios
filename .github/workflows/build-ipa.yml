@@ -51,13 +51,13 @@ jobs:
           path: GTMythosMotion.ipa
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.0.0
+      - name: Publish GitHub Release v2.0.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
-          TITLE="GT Mythos Motion v1.0.0 (Unsigned iOS IPA)"
-          NOTES="Unsigned iOS 16+ SwiftUI + Metal 2.5D animation renderer IPA for iPhone 14 (A15 Bionic). Sideload via SideStore / AltStore / TrollStore."
+          TAG="v2.0.0"
+          TITLE="GT Mythos Motion v2.0.0 — 1-Tap Autonomous 2.5D Metal Studio"
+          NOTES="Zero-effort iOS 16+ 2.5D mythological Short renderer for iPhone 14 (A15 Bionic): 1-Tap .gtmythos Director Bundles, 3-Tap Auto-Magic Reels, depth-map 2.5D parallax & dynamic relighting, Vision auto-anchored character motion, Accelerate audio-reactive choreography, 5 GPU transitions, 4-bus offline AVAudioEngine mixing, and CoreText Devanagari karaoke subtitles."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" GTMythosMotion.ipa --clobber
           else

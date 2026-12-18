@@ -2,294 +2,182 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @StateObject private var vm = MotionStudioViewModel()
-    @State private var selectedTab: EditorTab = .templates
-    @State private var showExportSheet = false
-    @State private var showPresetsSheet = false
-    @State private var showAudioImporter = false
-
-    enum EditorTab: String, CaseIterable, Identifiable {
-        case templates = "Templates"
-        case layers = "Layers"
-        case camera = "Camera"
-        case vfx = "VFX"
-        var id: String { rawValue }
-    }
+    @EnvironmentObject var vm: DirectorStudioViewModel
+    @State private var showBundleImporter = false
+    @State private var showAutoMagicSheet = false
 
     var body: some View {
         ZStack {
-            Color(red: 0.06, green: 0.06, blue: 0.08).ignoresSafeArea()
+            if let project = vm.activeProject {
+                DirectorPreviewView(vm: vm, project: project)
+            } else {
+                homeView
+            }
 
-            VStack(spacing: 10) {
-                topBar
-
-                // 9:16 Real-Time Metal Viewport
-                ZStack(alignment: .top) {
-                    MetalPreviewView(
-                        renderer: vm.renderer,
-                        project: vm.project,
-                        currentTime: vm.currentTime
-                    )
-                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.accentColor.opacity(0.35), lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.6), radius: 12, x: 0, y: 6)
-
-                    if let banner = vm.statusBanner {
-                        Text(banner)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(20)
-                            .padding(.top, 10)
-                            .transition(.opacity)
+            if vm.isLoadingProject {
+                ZStack {
+                    Color.black.opacity(0.72).ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        ProgressView()
+                            .scaleEffect(1.3)
+                            .tint(.accentColor)
+                        Text(vm.loadingMessage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
                     }
-                }
-                .frame(maxHeight: 330)
-
-                // Timeline Scrubber & Playback Bar
-                timelineBar
-
-                // Editor Section Picker
-                Picker("Editor Tab", selection: $selectedTab) {
-                    ForEach(EditorTab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 14)
-
-                // Scrollable Control Panel
-                ScrollView(showsIndicators: false) {
-                    Group {
-                        switch selectedTab {
-                        case .templates:
-                            templatesAndTimingPanel
-                        case .layers:
-                            LayerEditorView(vm: vm)
-                        case .camera:
-                            CameraEditorView(vm: vm)
-                        case .vfx:
-                            VFXEditorView(vm: vm)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(24)
+                    .background(.ultraThinMaterial)
+                    .cornerRadius(18)
+                    .padding(.horizontal, 32)
                 }
             }
-            .padding(.top, 4)
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showExportSheet) {
-            ExportSheetView(vm: vm)
-        }
-        .sheet(isPresented: $showPresetsSheet) {
-            PresetsSheetView(vm: vm)
+        .sheet(isPresented: $showAutoMagicSheet) {
+            AutoMagicSheetView(vm: vm)
         }
         .fileImporter(
-            isPresented: $showAudioImporter,
-            allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio],
+            isPresented: $showBundleImporter,
+            allowedContentTypes: [.gtMythosBundle, .zip],
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                vm.importAudioFile(from: url)
+                vm.openDirectorBundle(url: url)
             }
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("GT Mythos Motion")
-                    .font(.headline.weight(.bold))
-                    .foregroundColor(.white)
-                Text("9:16 Metal 2.5D Studio")
-                    .font(.caption2)
-                    .foregroundColor(.accentColor)
-            }
-
-            Spacer()
-
-            Button {
-                showPresetsSheet = true
-            } label: {
-                Image(systemName: "folder.badge.gearshape")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.09))
-                    .foregroundColor(.white)
-                    .cornerRadius(9)
-            }
-
-            Button {
-                vm.loadDemoScene()
-            } label: {
-                Image(systemName: "wand.and.stars")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.09))
-                    .foregroundColor(.white)
-                    .cornerRadius(9)
-            }
-
-            Button {
-                showExportSheet = true
-            } label: {
-                Label("Export", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.bold))
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .background(Color.accentColor)
-                    .foregroundColor(.black)
-                    .cornerRadius(9)
-            }
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private var timelineBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                vm.togglePlayPause()
-            } label: {
-                Image(systemName: vm.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.subheadline.weight(.bold))
-                    .frame(width: 34, height: 34)
-                    .background(Color.accentColor.opacity(0.2))
-                    .foregroundColor(.accentColor)
-                    .cornerRadius(9)
-            }
-
-            Slider(
-                value: Binding(
-                    get: { vm.currentTime },
-                    set: { vm.seek(to: $0) }
-                ),
-                in: 0...max(0.1, vm.project.duration)
+    private var homeView: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(red: 0.06, green: 0.05, blue: 0.09), Color(red: 0.03, green: 0.03, blue: 0.05)],
+                startPoint: .top,
+                endPoint: .bottom
             )
-            .tint(.accentColor)
+            .ignoresSafeArea()
 
-            Text(String(format: "%.1fs / %.1fs", vm.currentTime, vm.project.duration))
-                .font(.caption2.monospacedDigit())
-                .foregroundColor(.secondary)
-                .frame(width: 78, alignment: .trailing)
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private var templatesAndTimingPanel: some View {
-        VStack(spacing: 14) {
-            // 4 One-Tap GT Mythos Starter Templates
-            VStack(alignment: .leading, spacing: 8) {
-                Text("GT Mythos Starter Templates")
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.secondary)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(StarterTemplate.allCases) { template in
-                        Button {
-                            vm.applyTemplate(template)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Image(systemName: template.systemImage)
-                                        .foregroundColor(.accentColor)
-                                    Text(template.rawValue)
-                                        .font(.caption.weight(.bold))
-                                        .foregroundColor(.white)
-                                        .lineLimit(1)
-                                }
-                                Text(template.subtitle)
-                                    .font(.caption2)
-                                    .foregroundColor(.white.opacity(0.7))
-                                    .multilineTextAlignment(.leading)
-                                    .lineLimit(2)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(Color.white.opacity(0.06))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
-                            )
-                            .cornerRadius(10)
-                        }
-                    }
-                }
-            }
-
-            Divider().background(Color.white.opacity(0.1))
-
-            // Clip Duration
-            LabeledSlider(
-                title: "Clip Duration",
-                value: $vm.project.duration,
-                range: 2.0...30.0,
-                format: "%.1f s"
-            )
-
-            Divider().background(Color.white.opacity(0.1))
-
-            // Optional Reference Audio Timing Guide
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Reference Audio Timing Guide")
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Text("Muted on export by default")
-                        .font(.caption2)
-                        .foregroundColor(.secondary.opacity(0.8))
-                }
-
-                HStack(spacing: 8) {
-                    Button {
-                        showAudioImporter = true
-                    } label: {
-                        Label(
-                            vm.audioPlayer.loadedFilename ?? "Import MP3 / WAV Guide",
-                            systemImage: "waveform"
-                        )
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 10)
-                        .background(Color.white.opacity(0.08))
+            VStack(alignment: .leading, spacing: 20) {
+                // Header
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("GT MYTHOS MOTION")
+                        .font(.caption.weight(.heavy))
+                        .tracking(1.6)
+                        .foregroundColor(.accentColor)
+                    Text("1-Tap 2.5D Studio")
+                        .font(.largeTitle.weight(.bold))
                         .foregroundColor(.white)
-                        .cornerRadius(8)
-                    }
+                    Text("Zero manual keyframing. Depth parallax, dynamic relighting, beat-synced VFX & Hindi subtitles rendered on A15 Metal.")
+                        .font(.footnote)
+                        .foregroundColor(.white.opacity(0.68))
+                }
+                .padding(.top, 16)
 
-                    if vm.audioPlayer.audioDuration >= 2.0 {
-                        Button {
-                            vm.matchDurationToAudio()
-                        } label: {
-                            Text("Match \(String(format: "%.1fs", vm.audioPlayer.audioDuration))")
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 9)
+                if let toast = vm.statusToast {
+                    Text(toast)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.2))
+                        .foregroundColor(.accentColor)
+                        .cornerRadius(10)
+                }
+
+                // Mode 1: Hero 1-Tap Director Bundle Card
+                Button {
+                    showBundleImporter = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.title2)
+                                .foregroundColor(.black)
+                                .frame(width: 48, height: 48)
+                                .background(Color.accentColor)
+                                .cornerRadius(12)
+                            Spacer()
+                            Text("1-TAP PRIMARY")
+                                .font(.caption2.weight(.heavy))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
                                 .background(Color.accentColor.opacity(0.22))
                                 .foregroundColor(.accentColor)
                                 .cornerRadius(8)
                         }
 
-                        Button {
-                            vm.clearAudio()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
-                                .frame(width: 34, height: 34)
-                                .background(Color.red.opacity(0.16))
-                                .foregroundColor(.red)
-                                .cornerRadius(8)
-                        }
+                        Text("Import .gtmythos Bundle")
+                            .font(.title3.weight(.bold))
+                            .foregroundColor(.white)
+
+                        Text("Open a Gemini-directed .gtmythos package from Files, Drive, or AirDrop to preview and render a full 60s Short with audio & Devanagari subtitles in 1 tap.")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.75))
+                            .multilineTextAlignment(.leading)
                     }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.07))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(Color.accentColor.opacity(0.55), lineWidth: 1.4)
+                    )
+                    .cornerRadius(18)
                 }
+
+                // Mode 2: 3-Tap Auto-Magic Reel Card
+                Button {
+                    showAutoMagicSheet = true
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.title2)
+                            .foregroundColor(.accentColor)
+                            .frame(width: 48, height: 48)
+                            .background(Color.accentColor.opacity(0.16))
+                            .cornerRadius(12)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Auto-Magic Reel (3 Taps)")
+                                .font(.headline.weight(.bold))
+                                .foregroundColor(.white)
+                            Text("Pick 1–8 Photos + Vibe → auto depth, relighting & beat cuts")
+                                .font(.caption)
+                                .foregroundColor(.white.opacity(0.7))
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .foregroundColor(.white.opacity(0.45))
+                    }
+                    .padding(16)
+                    .background(Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                    )
+                    .cornerRadius(16)
+                }
+
+                // Instant 4-Scene Mythological Demo Showcase
+                Button {
+                    vm.openShowcaseDemo()
+                } label: {
+                    HStack {
+                        Image(systemName: "play.circle.fill")
+                            .foregroundColor(.accentColor)
+                        Text("Preview 4-Scene Mythological Demo + Hindi Subtitles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(Color.white.opacity(0.04))
+                    .cornerRadius(12)
+                }
+
+                Spacer()
             }
+            .padding(.horizontal, 18)
         }
     }
 }

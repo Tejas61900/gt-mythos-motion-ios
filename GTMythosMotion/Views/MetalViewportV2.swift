@@ -1,9 +1,9 @@
 import SwiftUI
 import MetalKit
 
-struct MetalPreviewView: UIViewRepresentable {
-    let renderer: MetalSceneRenderer?
-    let project: MotionProject
+struct MetalViewportV2: UIViewRepresentable {
+    let renderer: MythosRendererV2?
+    let project: LoadedDirectorProject
     let currentTime: Double
 
     func makeCoordinator() -> Coordinator {
@@ -30,11 +30,11 @@ struct MetalPreviewView: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
-        let renderer: MetalSceneRenderer?
-        var project: MotionProject
+        let renderer: MythosRendererV2?
+        var project: LoadedDirectorProject
         var currentTime: Double
 
-        init(renderer: MetalSceneRenderer?, project: MotionProject, currentTime: Double) {
+        init(renderer: MythosRendererV2?, project: LoadedDirectorProject, currentTime: Double) {
             self.renderer = renderer
             self.project = project
             self.currentTime = currentTime
@@ -45,18 +45,17 @@ struct MetalPreviewView: UIViewRepresentable {
         func draw(in view: MTKView) {
             guard let renderer = renderer,
                   let drawable = view.currentDrawable,
-                  let commandBuffer = renderer.commandQueue.makeCommandBuffer() else {
+                  let cmd = renderer.commandQueue.makeCommandBuffer() else {
                 return
             }
-
             renderer.encodeFrame(
                 project: project,
-                elapsedTime: currentTime,
+                globalTime: currentTime,
                 targetTexture: drawable.texture,
-                commandBuffer: commandBuffer
+                commandBuffer: cmd
             )
-            commandBuffer.present(drawable)
-            commandBuffer.commit()
+            cmd.present(drawable)
+            cmd.commit()
         }
     }
 }
