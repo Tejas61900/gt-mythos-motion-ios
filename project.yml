@@ -1,0 +1,74 @@
+name: GTMythosMotion
+options:
+  bundleIdPrefix: com.gtmythos
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.4"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: "NO"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+    SWIFT_STRICT_CONCURRENCY: "minimal"
+
+targets:
+  GTMythosMotion:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: GTMythosMotion
+    info:
+      path: GTMythosMotion/Info.plist
+      properties:
+        CFBundleDisplayName: GT Mythos Motion
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        NSPhotoLibraryUsageDescription: "GT Mythos Motion needs access to your Photos library to import character and background layers."
+        NSPhotoLibraryAddUsageDescription: "GT Mythos Motion needs permission to save exported 9:16 animation MP4 clips to your Photos library."
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gtmythos.motion
+        PRODUCT_NAME: GTMythosMotion
+        INFOPLIST_FILE: GTMythosMotion/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Manual
+        ENABLE_BITCODE: NO
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    frameworks:
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: Photos.framework
+      - sdk: PhotosUI.framework
+      - sdk: UniformTypeIdentifiers.framework
+
+schemes:
+  GTMythosMotion:
+    build:
+      targets:
+        GTMythosMotion: all
+    run:
+      config: Debug
+    archive:
+      config: Release

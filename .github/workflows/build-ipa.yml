@@ -1,0 +1,65 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release app for iOS
+        run: |
+          xcodebuild \
+            -project GTMythosMotion.xcodeproj \
+            -scheme GTMythosMotion \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf Payload GTMythosMotion.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/GTMythosMotion.app Payload/GTMythosMotion.app
+          zip -r -y GTMythosMotion.ipa Payload
+          ls -lh GTMythosMotion.ipa
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTMythosMotion-ipa
+          path: GTMythosMotion.ipa
+          if-no-files-found: error
+
+      - name: Publish GitHub Release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          TITLE="GT Mythos Motion v1.0.0 (Unsigned iOS IPA)"
+          NOTES="Unsigned iOS 16+ SwiftUI + Metal 2.5D animation renderer IPA for iPhone 14 (A15 Bionic). Sideload via SideStore / AltStore / TrollStore."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" GTMythosMotion.ipa --clobber
+          else
+            gh release create "$TAG" GTMythosMotion.ipa --title "$TITLE" --notes "$NOTES" --latest
+          fi
