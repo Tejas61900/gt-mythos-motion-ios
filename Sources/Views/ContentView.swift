@@ -1,0 +1,193 @@
+import SwiftUI
+
+struct ContentView: View {
+    @StateObject private var vm = AudioShareViewModel()
+    @State private var showLogs = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    statusHeader
+                    connectionCard
+                    playButtonSection
+                    audioControlsCard
+                    if showLogs {
+                        logsCard
+                    }
+                }
+                .padding()
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Audio Share")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        withAnimation { showLogs.toggle() }
+                    } label: {
+                        Image(systemName: showLogs ? "terminal.fill" : "terminal")
+                    }
+                    .accessibilityLabel("Toggle Logs")
+                }
+            }
+        }
+    }
+
+    private var statusHeader: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 12, height: 12)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.state.badgeTitle)
+                    .font(.headline)
+                Text(vm.statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var statusColor: Color {
+        switch vm.state {
+        case .disconnected: return .gray
+        case .connecting: return .orange
+        case .streaming: return .green
+        case .retrying: return .yellow
+        }
+    }
+
+    private var connectionCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("PC Server Address")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Host IP").font(.caption).foregroundStyle(.secondary)
+                    TextField("192.168.1.105", text: $vm.host)
+                        .keyboardType(.decimalPad)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(vm.state.isActive)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Port").font(.caption).foregroundStyle(.secondary)
+                    TextField("65530", text: $vm.portText)
+                        .keyboardType(.numberPad)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                        .disabled(vm.state.isActive)
+                }
+            }
+
+            if let fmt = vm.activeFormat {
+                Divider()
+                HStack {
+                    Label(fmt.summaryText, systemImage: "waveform")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing: 16) {
+                    Label(String(format: "%.0f kbps", vm.kbps), systemImage: "arrow.down.circle")
+                    Label(String(format: "%.0f ms buf", vm.bufferFillMs), systemImage: "gauge.with.needle")
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var playButtonSection: some View {
+        Button {
+            vm.togglePlayback()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: vm.state.isActive ? "stop.fill" : "play.fill")
+                    .font(.title2)
+                Text(vm.state.isActive ? "Stop Listening" : "Start Listening")
+                    .font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(vm.state.isActive ? Color.red : Color.accentColor, in: RoundedRectangle(cornerRadius: 16))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var audioControlsCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Audio & Latency")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label("App Volume", systemImage: "speaker.wave.2")
+                    Spacer()
+                    Text("\(Int(vm.volume * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $vm.volume, in: 0...1)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label("Loudness Boost", systemImage: "speaker.plus")
+                    Spacer()
+                    Text(String(format: "+%.0f dB", vm.boostDB))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $vm.boostDB, in: 0...18, step: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label("Target Buffer", systemImage: "timer")
+                    Spacer()
+                    Text(String(format: "%.0f ms", vm.targetBufferMs))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $vm.targetBufferMs, in: 20...150, step: 5)
+            }
+
+            Toggle("Auto-Reconnect on Drop", isOn: $vm.autoReconnect)
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var logsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connection Log")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if vm.logs.isEmpty {
+                Text("No events yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(vm.logs.prefix(12)) { entry in
+                    Text(entry.text)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
