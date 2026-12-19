@@ -4,7 +4,7 @@ import os
 /// Thread-safe circular float buffer that decodes all 5 mkckr0/audio-share PCM encodings
 /// into interleaved 32-bit float samples (1 or 2 output channels) and feeds `AVAudioSourceNode`.
 final class PCMRingBuffer: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock()
+    private let lock = NSLock()
     private var storage: [Float]
     private let capacitySamples: Int
     private var readIndex: Int = 0
@@ -31,26 +31,26 @@ final class PCMRingBuffer: @unchecked Sendable {
     }
 
     func updateTargetBuffer(ms: Double) {
-        lock.withLock {
-            let clamped = max(15.0, min(ms, 300.0))
-            targetBufferSamples = Int(Double(sampleRate) * (clamped / 1000.0)) * outputChannels
-            maxBufferSamples = max(targetBufferSamples * 3, sampleRate * outputChannels / 10)
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        let clamped = max(15.0, min(ms, 300.0))
+        targetBufferSamples = Int(Double(sampleRate) * (clamped / 1000.0)) * outputChannels
+        maxBufferSamples = max(targetBufferSamples * 3, sampleRate * outputChannels / 10)
     }
 
     func reset() {
-        lock.withLock {
-            readIndex = 0
-            writeIndex = 0
-            availableSamples = 0
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        readIndex = 0
+        writeIndex = 0
+        availableSamples = 0
     }
 
     var bufferedMilliseconds: Double {
-        lock.withLock {
-            let frames = Double(availableSamples) / Double(outputChannels)
-            return (frames / Double(sampleRate)) * 1000.0
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        let frames = Double(availableSamples) / Double(outputChannels)
+        return (frames / Double(sampleRate)) * 1000.0
     }
 
     /// Decodes raw little-endian PCM bytes from a UDP packet and appends them into the ring buffer.
@@ -117,71 +117,71 @@ final class PCMRingBuffer: @unchecked Sendable {
             }
         }
 
-        lock.withLock {
-            // Latency drift guard: if buffer grows beyond maxBufferSamples, drop oldest frames
-            // back down to targetBufferSamples so audio stays in sync with video on PC.
-            let incoming = decoded.count
-            if availableSamples + incoming > maxBufferSamples {
-                let desired = max(targetBufferSamples, outputChannels)
-                let excess = (availableSamples + incoming) - desired
-                let alignedDrop = min(availableSamples, (excess / outputChannels) * outputChannels)
-                if alignedDrop > 0 {
-                    readIndex = (readIndex + alignedDrop) % capacitySamples
-                    availableSamples -= alignedDrop
-                    totalDroppedSamples += alignedDrop
-                }
+        lock.lock()
+        defer { lock.unlock() }
+        // Latency drift guard: if buffer grows beyond maxBufferSamples, drop oldest frames
+        // back down to targetBufferSamples so audio stays in sync with video on PC.
+        let incoming = decoded.count
+        if availableSamples + incoming > maxBufferSamples {
+            let desired = max(targetBufferSamples, outputChannels)
+            let excess = (availableSamples + incoming) - desired
+            let alignedDrop = min(availableSamples, (excess / outputChannels) * outputChannels)
+            if alignedDrop > 0 {
+                readIndex = (readIndex + alignedDrop) % capacitySamples
+                availableSamples -= alignedDrop
+                totalDroppedSamples += alignedDrop
             }
-
-            let space = capacitySamples - availableSamples
-            let toWrite = min(incoming, (space / outputChannels) * outputChannels)
-            guard toWrite > 0 else { return }
-
-            let firstChunk = min(toWrite, capacitySamples - writeIndex)
-            for i in 0..<firstChunk {
-                storage[writeIndex + i] = decoded[i]
-            }
-            if toWrite > firstChunk {
-                let rem = toWrite - firstChunk
-                for i in 0..<rem {
-                    storage[i] = decoded[firstChunk + i]
-                }
-            }
-            writeIndex = (writeIndex + toWrite) % capacitySamples
-            availableSamples += toWrite
         }
+
+        let space = capacitySamples - availableSamples
+        let toWrite = min(incoming, (space / outputChannels) * outputChannels)
+        guard toWrite > 0 else { return }
+
+        let firstChunk = min(toWrite, capacitySamples - writeIndex)
+        for i in 0..<firstChunk {
+            storage[writeIndex + i] = decoded[i]
+        }
+        if toWrite > firstChunk {
+            let rem = toWrite - firstChunk
+            for i in 0..<rem {
+                storage[i] = decoded[firstChunk + i]
+            }
+        }
+        writeIndex = (writeIndex + toWrite) % capacitySamples
+        availableSamples += toWrite
     }
 
     /// Pulls `frameCount` frames into non-interleaved `AudioBufferList` pointers (CoreAudio real-time thread).
     func dequeue(into channelPointers: [UnsafeMutablePointer<Float>], frameCount: Int, gain: Float, softClip: Bool) {
         let neededSamples = frameCount * outputChannels
 
-        lock.withLock {
-            let toRead = min(availableSamples, neededSamples)
-            let framesAvailable = toRead / outputChannels
+        lock.lock()
+        defer { lock.unlock() }
+        let toRead = min(availableSamples, neededSamples)
+        let framesAvailable = toRead / outputChannels
 
-            for f in 0..<framesAvailable {
-                for ch in 0..<outputChannels {
-                    var s = storage[readIndex] * gain
-                    if softClip {
-                        s = tanhf(s)
-                    } else {
-                        s = max(-1.0, min(1.0, s))
-                    }
-                    channelPointers[ch][f] = s
-                    readIndex += 1
-                    if readIndex == capacitySamples {
-                        readIndex = 0
-                    }
+        for f in 0..<framesAvailable {
+            for ch in 0..<outputChannels {
+                var s = storage[readIndex] * gain
+                if softClip {
+                    s = tanhf(s)
+                } else {
+                    s = max(-1.0, min(1.0, s))
+                }
+                channelPointers[ch][f] = s
+                readIndex += 1
+                if readIndex == capacitySamples {
+                    readIndex = 0
                 }
             }
-            availableSamples -= framesAvailable * outputChannels
+        }
+        availableSamples -= framesAvailable * outputChannels
 
-            if framesAvailable < frameCount {
-                totalUnderruns += 1
-                for ch in 0..<outputChannels {
-                    for f in framesAvailable..<frameCount {
-                        channelPointers[ch][f] = 0
-                    }
+        if framesAvailable < frameCount {
+            totalUnderruns += 1
+            for ch in 0..<outputChannels {
+                for f in framesAvailable..<frameCount {
+                    channelPointers[ch][f] = 0
                 }
             }
         }

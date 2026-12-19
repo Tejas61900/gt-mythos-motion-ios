@@ -257,9 +257,12 @@ final class AudioShareNetClient: @unchecked Sendable {
 
     private func readUInt32LE(on connection: NWConnection) async throws -> UInt32 {
         let data = try await readExact(4, on: connection)
-        return data.withUnsafeBytes { raw in
-            UInt32(raw[0]) | (UInt32(raw[1]) << 8) | (UInt32(raw[2]) << 16) | (UInt32(raw[3]) << 24)
-        }
+        let bytes = [UInt8](data)
+        let b0 = UInt32(bytes[0])
+        let b1 = UInt32(bytes[1]) << 8
+        let b2 = UInt32(bytes[2]) << 16
+        let b3 = UInt32(bytes[3]) << 24
+        return b0 | b1 | b2 | b3
     }
 
     private func sendDatagram(_ data: Data, on connection: NWConnection) async throws {
