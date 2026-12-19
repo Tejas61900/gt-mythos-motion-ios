@@ -12,16 +12,19 @@ struct DirectorPreviewView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Full-Bleed 9:16 Metal Preview
+            // Full-Bleed 9:16 Metal Preview (paused during export to avoid GPU/cache contention)
             MetalViewportV2(
                 renderer: vm.renderer,
                 project: project,
-                currentTime: vm.currentTime
+                currentTime: vm.currentTime,
+                isPausedForExport: vm.isRendering
             )
             .aspectRatio(9.0 / 16.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .onTapGesture {
-                vm.togglePlayPause()
+                if !vm.isRendering {
+                    vm.togglePlayPause()
+                }
             }
 
             // Minimal HUD Overlay
@@ -62,6 +65,7 @@ struct DirectorPreviewView: View {
                             .cornerRadius(16)
                             .foregroundColor(.white)
                     }
+                    .disabled(vm.isRendering)
 
                     Button {
                         withAnimation(.spring()) {
@@ -76,6 +80,7 @@ struct DirectorPreviewView: View {
                             .cornerRadius(16)
                             .foregroundColor(.accentColor)
                     }
+                    .disabled(vm.isRendering)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
@@ -121,6 +126,7 @@ struct DirectorPreviewView: View {
                         .clipShape(Circle())
                         .foregroundColor(.white)
                 }
+                .disabled(vm.isRendering)
 
                 Slider(
                     value: Binding(
@@ -130,6 +136,7 @@ struct DirectorPreviewView: View {
                     in: 0...max(0.1, project.totalDuration)
                 )
                 .tint(.accentColor)
+                .disabled(vm.isRendering)
 
                 Text(String(format: "%.1fs", vm.currentTime))
                     .font(.caption2.monospacedDigit())

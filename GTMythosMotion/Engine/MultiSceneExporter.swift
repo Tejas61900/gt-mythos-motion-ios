@@ -25,7 +25,7 @@ enum MultiSceneExportError: LocalizedError {
 
 /// Deterministic streaming offline multi-scene exporter for iPhone 14 (A15 Bionic, 6 GB RAM).
 /// Streams all scenes + GPU transitions + CoreText Devanagari subtitles + 4-bus offline mixed audio
-/// straight into ONE 1080x1920 MP4 with zero intermediate files and <500 MB peak RAM.
+/// straight into ONE 1080x1920 Rec.709 MP4 with zero intermediate files and <500 MB peak RAM.
 final class MultiSceneExporter {
     private let renderer: MythosRendererV2
 
@@ -71,10 +71,17 @@ final class MultiSceneExporter {
             compProps[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
         }
 
+        let colorProps: [String: Any] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+        ]
+
         let videoSettings: [String: Any] = [
             AVVideoCodecKey: codec,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: colorProps,
             AVVideoCompressionPropertiesKey: compProps
         ]
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -117,15 +124,18 @@ final class MultiSceneExporter {
         var cacheRef: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, renderer.device, nil, &cacheRef) == kCVReturnSuccess,
               let textureCache = cacheRef else {
+            audioMixer?.stop()
             throw MultiSceneExportError.textureCreationFailed
         }
 
         guard writer.startWriting() else {
+            audioMixer?.stop()
             throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "startWriting failed")
         }
         writer.startSession(atSourceTime: .zero)
 
         guard let pool = adaptor.pixelBufferPool else {
+            audioMixer?.stop()
             writer.cancelWriting()
             throw MultiSceneExportError.pixelBufferPoolUnavailable
         }
@@ -141,12 +151,21 @@ final class MultiSceneExporter {
                 throw MultiSceneExportError.cancelled
             }
 
+            if writer.status != .writing {
+                audioMixer?.stop()
+                throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Writer stopped unexpectedly at frame \(frameIdx)")
+            }
+
             while !videoInput.isReadyForMoreMediaData {
                 if Task.isCancelled {
                     audioMixer?.stop()
                     writer.cancelWriting()
                     try? FileManager.default.removeItem(at: outputURL)
                     throw MultiSceneExportError.cancelled
+                }
+                if writer.status != .writing {
+                    audioMixer?.stop()
+                    throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Writer failed while waiting for video input")
                 }
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
@@ -193,9 +212,22 @@ final class MultiSceneExporter {
             if let mixer = audioMixer, let aIn = audioInput {
                 let targetSample = min(totalAudioSamples, Int64(elapsed * 48_000.0))
                 while currentAudioSample < targetSample {
+                    if Task.isCancelled {
+                        mixer.stop()
+                        writer.cancelWriting()
+                        try? FileManager.default.removeItem(at: outputURL)
+                        throw MultiSceneExportError.cancelled
+                    }
+                    if writer.status != .writing {
+                        mixer.stop()
+                        throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Writer failed during audio interleave")
+                    }
                     if aIn.isReadyForMoreMediaData {
                         if let sb = mixer.renderChunk(atSample: currentAudioSample, frameCount: 1024) {
-                            aIn.append(sb)
+                            if !aIn.append(sb) {
+                                mixer.stop()
+                                throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Audio sample append failed")
+                            }
                             currentAudioSample += 1024
                         } else {
                             break
@@ -216,10 +248,23 @@ final class MultiSceneExporter {
         // Drain any remaining audio tail
         if let mixer = audioMixer, let aIn = audioInput {
             while currentAudioSample < totalAudioSamples {
+                if Task.isCancelled {
+                    mixer.stop()
+                    writer.cancelWriting()
+                    try? FileManager.default.removeItem(at: outputURL)
+                    throw MultiSceneExportError.cancelled
+                }
+                if writer.status != .writing {
+                    mixer.stop()
+                    throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Writer failed during audio tail drain")
+                }
                 if aIn.isReadyForMoreMediaData {
                     let rem = AVAudioFrameCount(min(1024, totalAudioSamples - currentAudioSample))
                     if let sb = mixer.renderChunk(atSample: currentAudioSample, frameCount: rem) {
-                        aIn.append(sb)
+                        if !aIn.append(sb) {
+                            mixer.stop()
+                            throw MultiSceneExportError.writingFailed(writer.error?.localizedDescription ?? "Audio tail append failed")
+                        }
                         currentAudioSample += Int64(rem)
                     } else {
                         break

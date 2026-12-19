@@ -17,7 +17,7 @@ struct MetalSubtitleUniforms {
 }
 
 struct RasterizedCue {
-    let cueId: String
+    let cacheKey: String
     let startTime: Double
     let endTime: Double
     let texture: MTLTexture
@@ -34,7 +34,7 @@ final class DevanagariSubtitleRenderer {
 
     init(device: MTLDevice) {
         self.device = device
-        // Kohinoor Devanagari Bold is built into iOS 16+ and renders Devanagari conjuncts & shirorekha cleanly
+        // Kohinoor Devanagari Semibold is built into iOS 16+ and renders Devanagari conjuncts & shirorekha cleanly
         if let devaFont = UIFont(name: "KohinoorDevanagari-Semibold", size: 68) {
             self.font = devaFont as CTFont
         } else {
@@ -47,17 +47,22 @@ final class DevanagariSubtitleRenderer {
         cachedHook = nil
     }
 
+    private func makeCacheKey(id: String, canvasSize: CGSize) -> String {
+        "\(id)@\(Int(canvasSize.width.rounded()))x\(Int(canvasSize.height.rounded()))"
+    }
+
     func activeCue(for track: SubtitleTrack?, at time: Double, canvasSize: CGSize) -> RasterizedCue? {
         guard let track = track else { return nil }
         let timeMs = Int((time * 1000.0).rounded())
         guard let cue = track.cues.first(where: { timeMs >= $0.startMs && timeMs <= $0.endMs }) else {
             return nil
         }
-        if let cached = cachedCue, cached.cueId == cue.id {
+        let key = makeCacheKey(id: cue.id, canvasSize: canvasSize)
+        if let cached = cachedCue, cached.cacheKey == key {
             return cached
         }
         let rasterized = rasterize(
-            cueId: cue.id,
+            cacheKey: key,
             text: cue.fullText,
             words: cue.words,
             startTime: Double(cue.startMs) / 1000.0,
@@ -75,13 +80,13 @@ final class DevanagariSubtitleRenderer {
         let hookDur = track.hookDurationSec ?? 3.5
         guard time >= 0.0 && time <= hookDur else { return nil }
 
-        let hookId = "hook_\(hookText)"
-        if let cached = cachedHook, cached.cueId == hookId {
+        let key = makeCacheKey(id: "hook_\(hookText)", canvasSize: canvasSize)
+        if let cached = cachedHook, cached.cacheKey == key {
             return cached
         }
         let word = SubtitleWord(text: hookText, startMs: 0, endMs: Int(hookDur * 1000.0), emphasis: true)
         let rasterized = rasterize(
-            cueId: hookId,
+            cacheKey: key,
             text: hookText,
             words: [word],
             startTime: 0.0,
@@ -94,7 +99,7 @@ final class DevanagariSubtitleRenderer {
     }
 
     private func rasterize(
-        cueId: String,
+        cacheKey: String,
         text: String,
         words: [SubtitleWord],
         startTime: Double,
@@ -103,7 +108,7 @@ final class DevanagariSubtitleRenderer {
         canvasSize: CGSize
     ) -> RasterizedCue? {
         let texW = 960
-        let texH = 180
+        let texH = 220
         let padX: CGFloat = 28
 
         let fillAttrs: [NSAttributedString.Key: Any] = [
@@ -201,7 +206,7 @@ final class DevanagariSubtitleRenderer {
         }
 
         return RasterizedCue(
-            cueId: cueId,
+            cacheKey: cacheKey,
             startTime: startTime,
             endTime: endTime,
             texture: texture,

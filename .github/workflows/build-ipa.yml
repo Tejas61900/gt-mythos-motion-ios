@@ -51,13 +51,17 @@ jobs:
           path: GTMythosMotion.ipa
           if-no-files-found: error
 
-      - name: Publish GitHub Release v2.0.0
+      - name: Publish GitHub Release v2.1.0
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.1"
-          TITLE="GT Mythos Motion v2.0.1 — Files Import Fix + 1-Tap Studio"
-          NOTES="Zero-effort iOS 16+ 2.5D mythological Short renderer for iPhone 14 (A15 Bionic): 1-Tap .gtmythos Director Bundles, 3-Tap Auto-Magic Reels, depth-map 2.5D parallax & dynamic relighting, Vision auto-anchored character motion, Accelerate audio-reactive choreography, 5 GPU transitions, 4-bus offline AVAudioEngine mixing, and CoreText Devanagari karaoke subtitles."
+          TAG="v2.1.0"
+          TITLE="GT Mythos Motion v2.1.0 — Reliable Import, Audio/Export Fixes & Saved Bundles"
+          NOTES="v2.1.0 highlights:
+          - Case-insensitive IntensityLevel & forgiving DirectorScript/AudioTimelineSpec decoders, nested director_script.json lookup, and streaming DEFLATE MiniZipReader.
+          - Native UIDocumentPickerViewController (asCopy: true), synchronous NSFileCoordinator staging, and UTImportedTypeDeclarations + LSHandlerRank Alternate for SideStore/AltStore.
+          - Header v2.1.0 version pill, persistent stage + Copy Error alerts, Saved Bundles in Files auto-scanner, and Import from Direct URL with HTTP & ZIP magic-byte checks.
+          - P0/P1 fixes: AVAudioMixerNode before AVAudioUnitEQ for mono/24 kHz VO, paused MetalViewportV2 during export, canvasSize-keyed 220px DevanagariSubtitleRenderer, right-side-up Vision depth masks, and AVAssetWriter status guards + Rec.709 color metadata."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" GTMythosMotion.ipa --clobber
           else

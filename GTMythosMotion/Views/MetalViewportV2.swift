@@ -5,9 +5,15 @@ struct MetalViewportV2: UIViewRepresentable {
     let renderer: MythosRendererV2?
     let project: LoadedDirectorProject
     let currentTime: Double
+    var isPausedForExport: Bool = false
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(renderer: renderer, project: project, currentTime: currentTime)
+        Coordinator(
+            renderer: renderer,
+            project: project,
+            currentTime: currentTime,
+            isPausedForExport: isPausedForExport
+        )
     }
 
     func makeUIView(context: Context) -> MTKView {
@@ -26,6 +32,8 @@ struct MetalViewportV2: UIViewRepresentable {
     func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.project = project
         context.coordinator.currentTime = currentTime
+        context.coordinator.isPausedForExport = isPausedForExport
+        guard !isPausedForExport else { return }
         uiView.setNeedsDisplay()
     }
 
@@ -33,17 +41,25 @@ struct MetalViewportV2: UIViewRepresentable {
         let renderer: MythosRendererV2?
         var project: LoadedDirectorProject
         var currentTime: Double
+        var isPausedForExport: Bool
 
-        init(renderer: MythosRendererV2?, project: LoadedDirectorProject, currentTime: Double) {
+        init(
+            renderer: MythosRendererV2?,
+            project: LoadedDirectorProject,
+            currentTime: Double,
+            isPausedForExport: Bool
+        ) {
             self.renderer = renderer
             self.project = project
             self.currentTime = currentTime
+            self.isPausedForExport = isPausedForExport
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
-            guard let renderer = renderer,
+            guard !isPausedForExport,
+                  let renderer = renderer,
                   let drawable = view.currentDrawable,
                   let cmd = renderer.commandQueue.makeCommandBuffer() else {
                 return

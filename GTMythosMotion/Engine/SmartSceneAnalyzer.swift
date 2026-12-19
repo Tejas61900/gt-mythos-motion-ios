@@ -155,11 +155,13 @@ enum SmartSceneAnalyzer {
                     .applyingGaussianBlur(sigma: 4.5)
                     .cropped(to: maskCI.extent)
                 if let maskCG = ciContext.createCGImage(blurred, from: blurred.extent) {
-                    cg.saveGState()
-                    cg.setBlendMode(.lighten)
-                    cg.setAlpha(0.88)
-                    cg.draw(maskCG, in: CGRect(x: 0, y: 0, width: width, height: height))
-                    cg.restoreGState()
+                    // Use UIImage.draw inside UIGraphicsImageRenderer so the top-left UIKit coordinate
+                    // system draws the Vision mask right-side up (CGContext.draw would flip it upside-down).
+                    UIImage(cgImage: maskCG).draw(
+                        in: CGRect(x: 0, y: 0, width: width, height: height),
+                        blendMode: .lighten,
+                        alpha: 0.88
+                    )
                 }
             } else {
                 // Soft radial subject depth dome centered on detected anchor

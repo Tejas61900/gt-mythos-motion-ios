@@ -10,6 +10,7 @@ final class OfflineAudioMixer {
     let format: AVAudioFormat
     private let engine = AVAudioEngine()
     private let voPlayer = AVAudioPlayerNode()
+    private let voPreMixer = AVAudioMixerNode()
     private let bgmPlayer = AVAudioPlayerNode()
     private var sfxPlayers: [AVAudioPlayerNode] = []
     private var duckingEnvelope: [Float] = []
@@ -44,6 +45,9 @@ final class OfflineAudioMixer {
         engine.connect(limiter, to: engine.outputNode, format: fmt)
 
         // Bus 1: Hindi VO (80 Hz HPF + 3.2 kHz clarity boost)
+        // Insert AVAudioMixerNode before AVAudioUnitEQ so mono / 24 kHz VO is safely
+        // upmixed & resampled to 48 kHz stereo without triggering an ObjC AVAudioEngine exception.
+        var hasVO = false
         if let voURL = voURL, let voFile = try? AVAudioFile(forReading: voURL) {
             let eq = AVAudioUnitEQ(numberOfBands: 2)
             eq.bands[0].filterType = .highPass
@@ -56,10 +60,13 @@ final class OfflineAudioMixer {
             eq.bands[1].bypass = false
 
             engine.attach(voPlayer)
+            engine.attach(voPreMixer)
             engine.attach(eq)
-            engine.connect(voPlayer, to: eq, format: voFile.processingFormat)
+            engine.connect(voPlayer, to: voPreMixer, format: voFile.processingFormat)
+            engine.connect(voPreMixer, to: eq, format: fmt)
             engine.connect(eq, to: engine.mainMixerNode, format: fmt)
-            voPlayer.scheduleFile(voFile, at: AVAudioTime(sampleTime: 0, atRate: sampleRate))
+            voPlayer.scheduleFile(voFile, at: nil)
+            hasVO = true
 
             // Precompute 20 ms lookahead ducking curve
             self.duckingEnvelope = Self.buildDuckingEnvelope(
@@ -70,12 +77,14 @@ final class OfflineAudioMixer {
         }
 
         // Bus 2: Auto-Ducked BGM
+        var hasBGM = false
         if let bgmURL = bgmURL, let bgmFile = try? AVAudioFile(forReading: bgmURL) {
             engine.attach(bgmPlayer)
             engine.connect(bgmPlayer, to: engine.mainMixerNode, format: bgmFile.processingFormat)
             let baseLinear = powf(10.0, (audioSpec?.bgmBaseDb ?? -11.0) / 20.0)
             bgmPlayer.volume = baseLinear
-            bgmPlayer.scheduleFile(bgmFile, at: AVAudioTime(sampleTime: 0, atRate: sampleRate))
+            bgmPlayer.scheduleFile(bgmFile, at: nil)
+            hasBGM = true
         }
 
         // Bus 3: Timed SFX Pool
@@ -86,16 +95,25 @@ final class OfflineAudioMixer {
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: sfxFile.processingFormat)
             node.volume = powf(10.0, sfx.gainDb / 20.0)
-            let sampleOffset = AVAudioFramePosition((Double(sfx.startMs) / 1000.0) * sampleRate)
-            node.scheduleFile(sfxFile, at: AVAudioTime(sampleTime: sampleOffset, atRate: sampleRate))
+            if sfx.startMs <= 0 {
+                node.scheduleFile(sfxFile, at: nil)
+            } else {
+                let sfxRate = sfxFile.processingFormat.sampleRate
+                let sampleOffset = AVAudioFramePosition((Double(sfx.startMs) / 1000.0) * sfxRate)
+                node.scheduleFile(sfxFile, at: AVAudioTime(sampleTime: sampleOffset, atRate: sfxRate))
+            }
             sfxPlayers.append(node)
+        }
+
+        guard hasVO || hasBGM || !sfxPlayers.isEmpty else {
+            return nil
         }
 
         do {
             try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 1024)
             try engine.start()
-            if voURL != nil { voPlayer.play() }
-            if bgmURL != nil { bgmPlayer.play() }
+            if hasVO { voPlayer.play() }
+            if hasBGM { bgmPlayer.play() }
             for p in sfxPlayers { p.play() }
         } catch {
             return nil

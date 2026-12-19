@@ -13,6 +13,26 @@ enum VibePreset: String, CaseIterable, Codable, Identifiable {
 
     var id: String { rawValue }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        switch normalized {
+        case "divine_epic", "divine", "epic":
+            self = .divineEpic
+        case "wrath_tandav", "wrath", "tandav", "fierce", "rudra":
+            self = .wrathTandav
+        case "calm_bhakti", "calm", "bhakti", "devotional", "serene":
+            self = .calmBhakti
+        default:
+            self = VibePreset(rawValue: normalized) ?? .divineEpic
+        }
+    }
+
     var displayName: String {
         switch self {
         case .divineEpic: return "Divine Epic"
@@ -109,6 +129,22 @@ enum IntensityLevel: String, CaseIterable, Codable, Identifiable {
 
     var id: String { rawValue }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "subtle", "low", "soft", "gentle":
+            self = .subtle
+        case "balanced", "medium", "normal", "default":
+            self = .balanced
+        case "dramatic", "high", "intense", "epic":
+            self = .dramatic
+        default:
+            self = .balanced
+        }
+    }
+
     var multiplier: Float {
         switch self {
         case .subtle: return 0.62
@@ -127,6 +163,17 @@ enum CameraChoreography: String, CaseIterable, Codable, Identifiable {
     case vertigoDolly = "vertigo_dolly"
 
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        self = CameraChoreography(rawValue: normalized) ?? .heroOrbit
+    }
 
     var displayName: String {
         switch self {
@@ -154,6 +201,17 @@ enum TransitionKind: String, CaseIterable, Codable, Identifiable {
     case crossDissolve = "cross_dissolve"
 
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+            .replacingOccurrences(of: " ", with: "_")
+        self = TransitionKind(rawValue: normalized) ?? .goldenFlash
+    }
 
     var displayName: String {
         switch self {
@@ -191,6 +249,28 @@ struct SceneSpec: Codable, Equatable, Identifiable {
     var transitionDuration: Double = 0.45
     var anchors: CharacterAnchors = CharacterAnchors()
 
+    enum CodingKeys: String, CodingKey {
+        case id
+        case imageFile
+        case depthFile
+        case duration
+        case choreography
+        case vibe
+        case intensity
+        case depthStrength
+        case transitionOut
+        case transitionDuration
+        case anchors
+    }
+
+    private enum SnakeCodingKeys: String, CodingKey {
+        case image_file
+        case depth_file
+        case depth_strength
+        case transition_out
+        case transition_duration
+    }
+
     init(
         id: String,
         imageFile: String,
@@ -219,17 +299,34 @@ struct SceneSpec: Codable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try c.decode(String.self, forKey: .id)
-        self.imageFile = try c.decode(String.self, forKey: .imageFile)
-        self.depthFile = try c.decodeIfPresent(String.self, forKey: .depthFile)
-        self.duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 4.5
-        self.choreography = try c.decodeIfPresent(CameraChoreography.self, forKey: .choreography) ?? .heroOrbit
-        self.vibe = try c.decodeIfPresent(VibePreset.self, forKey: .vibe) ?? .divineEpic
-        self.intensity = try c.decodeIfPresent(IntensityLevel.self, forKey: .intensity) ?? .balanced
-        self.depthStrength = try c.decodeIfPresent(Float.self, forKey: .depthStrength) ?? 0.042
-        self.transitionOut = try c.decodeIfPresent(TransitionKind.self, forKey: .transitionOut) ?? .goldenFlash
-        self.transitionDuration = try c.decodeIfPresent(Double.self, forKey: .transitionDuration) ?? 0.45
-        self.anchors = try c.decodeIfPresent(CharacterAnchors.self, forKey: .anchors) ?? CharacterAnchors()
+        let s = try decoder.container(keyedBy: SnakeCodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? "scene_\(UUID().uuidString.prefix(6))"
+        if let camelImg = try c.decodeIfPresent(String.self, forKey: .imageFile) {
+            self.imageFile = camelImg
+        } else if let snakeImg = try s.decodeIfPresent(String.self, forKey: .image_file) {
+            self.imageFile = snakeImg
+        } else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.imageFile,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Scene is missing imageFile / image_file.")
+            )
+        }
+        self.depthFile = (try? c.decodeIfPresent(String.self, forKey: .depthFile))
+            ?? (try? s.decodeIfPresent(String.self, forKey: .depth_file))
+        self.duration = (try? c.decodeIfPresent(Double.self, forKey: .duration)) ?? 4.5
+        self.choreography = (try? c.decodeIfPresent(CameraChoreography.self, forKey: .choreography)) ?? .heroOrbit
+        self.vibe = (try? c.decodeIfPresent(VibePreset.self, forKey: .vibe)) ?? .divineEpic
+        self.intensity = (try? c.decodeIfPresent(IntensityLevel.self, forKey: .intensity)) ?? .balanced
+        self.depthStrength = (try? c.decodeIfPresent(Float.self, forKey: .depthStrength))
+            ?? (try? s.decodeIfPresent(Float.self, forKey: .depth_strength))
+            ?? 0.042
+        self.transitionOut = (try? c.decodeIfPresent(TransitionKind.self, forKey: .transitionOut))
+            ?? (try? s.decodeIfPresent(TransitionKind.self, forKey: .transition_out))
+            ?? .goldenFlash
+        self.transitionDuration = (try? c.decodeIfPresent(Double.self, forKey: .transitionDuration))
+            ?? (try? s.decodeIfPresent(Double.self, forKey: .transition_duration))
+            ?? 0.45
+        self.anchors = (try? c.decodeIfPresent(CharacterAnchors.self, forKey: .anchors)) ?? CharacterAnchors()
     }
 }
 
@@ -245,6 +342,21 @@ struct SubtitleWord: Codable, Equatable, Identifiable {
         case startMs = "start_ms"
         case endMs = "end_ms"
         case emphasis
+    }
+
+    init(text: String, startMs: Int, endMs: Int, emphasis: Bool? = nil) {
+        self.text = text
+        self.startMs = startMs
+        self.endMs = endMs
+        self.emphasis = emphasis
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self.startMs = (try? c.decodeIfPresent(Int.self, forKey: .startMs)) ?? 0
+        self.endMs = (try? c.decodeIfPresent(Int.self, forKey: .endMs)) ?? self.startMs
+        self.emphasis = try? c.decodeIfPresent(Bool.self, forKey: .emphasis)
     }
 }
 
@@ -262,6 +374,23 @@ struct SubtitleCue: Codable, Equatable, Identifiable {
         case fullText = "full_text"
         case words
     }
+
+    init(id: String, startMs: Int, endMs: Int, fullText: String, words: [SubtitleWord]) {
+        self.id = id
+        self.startMs = startMs
+        self.endMs = endMs
+        self.fullText = fullText
+        self.words = words
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.startMs = (try? c.decodeIfPresent(Int.self, forKey: .startMs)) ?? 0
+        self.endMs = (try? c.decodeIfPresent(Int.self, forKey: .endMs)) ?? self.startMs
+        self.fullText = (try? c.decodeIfPresent(String.self, forKey: .fullText)) ?? ""
+        self.words = (try? c.decodeIfPresent([SubtitleWord].self, forKey: .words)) ?? []
+    }
 }
 
 struct SubtitleTrack: Codable, Equatable {
@@ -273,6 +402,19 @@ struct SubtitleTrack: Codable, Equatable {
         case hookText = "hook_text"
         case hookDurationSec = "hook_duration_sec"
         case cues
+    }
+
+    init(hookText: String? = nil, hookDurationSec: Double? = nil, cues: [SubtitleCue] = []) {
+        self.hookText = hookText
+        self.hookDurationSec = hookDurationSec
+        self.cues = cues
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.hookText = try? c.decodeIfPresent(String.self, forKey: .hookText)
+        self.hookDurationSec = try? c.decodeIfPresent(Double.self, forKey: .hookDurationSec)
+        self.cues = (try? c.decodeIfPresent([SubtitleCue].self, forKey: .cues)) ?? []
     }
 }
 
@@ -287,6 +429,21 @@ struct SFXEvent: Codable, Equatable, Identifiable {
         case file
         case startMs = "start_ms"
         case gainDb = "gain_db"
+    }
+
+    init(id: String = UUID().uuidString, file: String, startMs: Int, gainDb: Float = 0.0) {
+        self.id = id
+        self.file = file
+        self.startMs = startMs
+        self.gainDb = gainDb
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.file = try c.decode(String.self, forKey: .file)
+        self.startMs = (try? c.decodeIfPresent(Int.self, forKey: .startMs)) ?? 0
+        self.gainDb = (try? c.decodeIfPresent(Float.self, forKey: .gainDb)) ?? 0.0
     }
 }
 
@@ -303,6 +460,29 @@ struct AudioTimelineSpec: Codable, Equatable {
         case bgmBaseDb = "bgm_base_db"
         case bgmDuckDb = "bgm_duck_db"
         case sfxEvents = "sfx_events"
+    }
+
+    init(
+        voFile: String? = nil,
+        bgmFile: String? = nil,
+        bgmBaseDb: Float = -11.0,
+        bgmDuckDb: Float = -22.0,
+        sfxEvents: [SFXEvent] = []
+    ) {
+        self.voFile = voFile
+        self.bgmFile = bgmFile
+        self.bgmBaseDb = bgmBaseDb
+        self.bgmDuckDb = bgmDuckDb
+        self.sfxEvents = sfxEvents
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.voFile = try? c.decodeIfPresent(String.self, forKey: .voFile)
+        self.bgmFile = try? c.decodeIfPresent(String.self, forKey: .bgmFile)
+        self.bgmBaseDb = (try? c.decodeIfPresent(Float.self, forKey: .bgmBaseDb)) ?? -11.0
+        self.bgmDuckDb = (try? c.decodeIfPresent(Float.self, forKey: .bgmDuckDb)) ?? -22.0
+        self.sfxEvents = (try? c.decodeIfPresent([SFXEvent].self, forKey: .sfxEvents)) ?? []
     }
 }
 
@@ -323,6 +503,35 @@ struct DirectorScript: Codable, Equatable {
         case scenes
         case subtitles
         case audio
+    }
+
+    init(
+        schemaVersion: String = "2.0.0",
+        title: String,
+        fps: Int = 30,
+        vibe: VibePreset = .divineEpic,
+        scenes: [SceneSpec],
+        subtitles: SubtitleTrack? = nil,
+        audio: AudioTimelineSpec? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.title = title
+        self.fps = fps
+        self.vibe = vibe
+        self.scenes = scenes
+        self.subtitles = subtitles
+        self.audio = audio
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? c.decodeIfPresent(String.self, forKey: .schemaVersion)) ?? "2.0.0"
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled Mythos"
+        self.fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? 30
+        self.vibe = (try? c.decodeIfPresent(VibePreset.self, forKey: .vibe)) ?? .divineEpic
+        self.scenes = try c.decode([SceneSpec].self, forKey: .scenes)
+        self.subtitles = try? c.decodeIfPresent(SubtitleTrack.self, forKey: .subtitles)
+        self.audio = try? c.decodeIfPresent(AudioTimelineSpec.self, forKey: .audio)
     }
 }
 

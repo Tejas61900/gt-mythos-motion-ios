@@ -2,72 +2,179 @@ import Foundation
 import UIKit
 
 enum BundleLoadError: LocalizedError {
+    case stageFailed(stage: String, detail: String)
+    case invalidZipFile(String)
     case missingDirectorScript
     case emptyScenes
+    case invalidRemoteURL
+    case httpError(Int)
+    case htmlInsteadOfZip
+
+    var stageName: String {
+        switch self {
+        case .stageFailed(let stage, _): return stage
+        case .invalidZipFile: return "ZIP Validation"
+        case .missingDirectorScript: return "Bundle Layout"
+        case .emptyScenes: return "Script Validation"
+        case .invalidRemoteURL, .httpError, .htmlInsteadOfZip: return "URL Download"
+        }
+    }
 
     var errorDescription: String? {
         switch self {
-        case .missingDirectorScript: return "Bundle is missing director_script.json."
-        case .emptyScenes: return "No scenes found in bundle."
+        case .stageFailed(_, let detail):
+            return detail
+        case .invalidZipFile(let name):
+            return "File \"\(name)\" is not a valid .gtmythos ZIP archive (missing PK header)."
+        case .missingDirectorScript:
+            return "Bundle is missing director_script.json (checked root and nested folders)."
+        case .emptyScenes:
+            return "No scenes found in director_script.json."
+        case .invalidRemoteURL:
+            return "Please enter a valid https:// direct download URL to a .gtmythos file."
+        case .httpError(let code):
+            return "Download failed with HTTP \(code). Make sure the URL is a direct public/raw download link."
+        case .htmlInsteadOfZip:
+            return "The URL returned an HTML webpage instead of a .gtmythos ZIP file. Use a direct asset download URL."
         }
     }
 }
 
 /// Handles 3 zero-effort project creation sources:
-/// 1. Mode 1: Unpacking & hydrating `.gtmythos` Director Bundles from Gemini / Files / AirDrop
+/// 1. Mode 1: Unpacking & hydrating `.gtmythos` Director Bundles from Files, Saved Documents, Direct URL, or AirDrop
 /// 2. Mode 2: Auto-Magic Reel creation from 1–8 Photos + optional audio + Vibe preset
 /// 3. Instant 4-Scene Mythological Demo Reel (with Hindi Devanagari karaoke subtitles & depth maps)
 enum DirectorBundleManager {
+    private static var documentsRoot: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
     private static var bundlesRoot: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("DirectorWorkspaces", isDirectory: true)
+        let dir = documentsRoot.appendingPathComponent("DirectorWorkspaces", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    // MARK: - Mode 1: .gtmythos Director Bundle Ingestion
+    // MARK: - Saved Bundles in Files Auto-Scanner ("On My iPhone > GT Mythos Motion")
 
-    static func loadBundle(from externalURL: URL) async throws -> LoadedDirectorProject {
+    static func scanSavedBundlesInDocuments() -> [URL] {
+        let fm = FileManager.default
+        let docs = documentsRoot
+        try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+
+        guard let entries = try? fm.contentsOfDirectory(
+            at: docs,
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        let supportedExts: Set<String> = ["gtmythos", "zip"]
+        let matched = entries.filter { url in
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard !isDir else { return false }
+            return supportedExts.contains(url.pathExtension.lowercased())
+        }
+
+        return matched.sorted { a, b in
+            let dateA = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let dateB = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return dateA > dateB
+        }
+    }
+
+    // MARK: - Synchronous NSFileCoordinator Staging (Call Before Async Tasks)
+
+    /// Synchronously copies a security-scoped or iCloud/Files provider URL into a local staging folder
+    /// using NSFileCoordinator before any async Task runs, so iOS security scopes never expire mid-copy.
+    static func stageExternalFile(from externalURL: URL) throws -> URL {
         let accessing = externalURL.startAccessingSecurityScopedResource()
         defer { if accessing { externalURL.stopAccessingSecurityScopedResource() } }
 
-        let workDir = bundlesRoot.appendingPathComponent("bundle_\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        let stageDir = bundlesRoot.appendingPathComponent("stage_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
 
-        let localArchive = workDir.appendingPathComponent(externalURL.lastPathComponent.isEmpty ? "bundle.gtmythos" : externalURL.lastPathComponent)
-        do {
-            try FileManager.default.copyItem(at: externalURL, to: localArchive)
-        } catch {
-            // Fallback for iCloud / Files provider items that prefer coordinated Data read
-            let rawData = try Data(contentsOf: externalURL)
-            try rawData.write(to: localArchive, options: .atomic)
+        let rawName = externalURL.lastPathComponent
+        let fileName = rawName.isEmpty ? "bundle.gtmythos" : rawName
+        let localArchive = stageDir.appendingPathComponent(fileName)
+
+        var coordError: NSError?
+        var copyError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: externalURL, options: [], error: &coordError) { coordinatedURL in
+            do {
+                if FileManager.default.fileExists(atPath: localArchive.path) {
+                    try FileManager.default.removeItem(at: localArchive)
+                }
+                try FileManager.default.copyItem(at: coordinatedURL, to: localArchive)
+            } catch {
+                // Fallback for provider items that disallow copyItem but allow Data read
+                do {
+                    let rawData = try Data(contentsOf: coordinatedURL)
+                    try rawData.write(to: localArchive, options: .atomic)
+                } catch let readErr {
+                    copyError = readErr
+                }
+            }
         }
 
-        let unpackedDir = workDir.appendingPathComponent("unpacked", isDirectory: true)
-        try MiniZipReader.unzip(archiveURL: localArchive, to: unpackedDir)
+        if let cErr = coordError {
+            throw BundleLoadError.stageFailed(stage: "File Staging", detail: cErr.localizedDescription)
+        }
+        if let err = copyError {
+            throw BundleLoadError.stageFailed(stage: "File Staging", detail: err.localizedDescription)
+        }
+        return localArchive
+    }
 
-        let scriptURL = unpackedDir.appendingPathComponent("director_script.json")
-        guard FileManager.default.fileExists(atPath: scriptURL.path) else {
+    // MARK: - Mode 1: .gtmythos Director Bundle Ingestion
+
+    static func loadStagedBundle(at localArchive: URL) async throws -> LoadedDirectorProject {
+        guard MiniZipReader.hasZipMagicBytes(at: localArchive) else {
+            throw BundleLoadError.invalidZipFile(localArchive.lastPathComponent)
+        }
+
+        let workDir = localArchive.deletingLastPathComponent()
+        let unpackedDir = workDir.appendingPathComponent("unpacked", isDirectory: true)
+
+        do {
+            try MiniZipReader.unzip(archiveURL: localArchive, to: unpackedDir)
+        } catch {
+            throw BundleLoadError.stageFailed(stage: "ZIP Unpack", detail: error.localizedDescription)
+        }
+
+        guard let scriptURL = findDirectorScript(in: unpackedDir) else {
             throw BundleLoadError.missingDirectorScript
         }
+        let projectRootDir = scriptURL.deletingLastPathComponent()
 
-        let data = try Data(contentsOf: scriptURL)
-        var script = try JSONDecoder().decode(DirectorScript.self, from: data)
-        guard !script.scenes.isEmpty else { throw BundleLoadError.emptyScenes }
+        var script: DirectorScript
+        do {
+            let data = try Data(contentsOf: scriptURL)
+            script = try JSONDecoder().decode(DirectorScript.self, from: data)
+        } catch {
+            throw BundleLoadError.stageFailed(stage: "JSON Decode", detail: describeDecodingError(error))
+        }
+
+        guard !script.scenes.isEmpty else {
+            throw BundleLoadError.emptyScenes
+        }
 
         // Auto-generate missing depth maps & Vision anchors on-device
         for i in script.scenes.indices {
             let scene = script.scenes[i]
-            let imgURL = unpackedDir.appendingPathComponent(scene.imageFile)
+            let imgURL = projectRootDir.appendingPathComponent(scene.imageFile)
             guard let img = UIImage(contentsOfFile: imgURL.path) else { continue }
 
-            let needsDepth = (scene.depthFile == nil) || !FileManager.default.fileExists(atPath: unpackedDir.appendingPathComponent(scene.depthFile ?? "").path)
+            let needsDepth = (scene.depthFile == nil)
+                || !FileManager.default.fileExists(atPath: projectRootDir.appendingPathComponent(scene.depthFile ?? "").path)
             if needsDepth || !scene.anchors.hasFace {
                 let analysis = SmartSceneAnalyzer.analyze(image: img)
                 script.scenes[i].anchors = analysis.anchors
                 if needsDepth, let depthData = analysis.depthImage.pngData() {
                     let depthRel = "auto_depth_\(scene.id).png"
-                    try? depthData.write(to: unpackedDir.appendingPathComponent(depthRel), options: .atomic)
+                    try? depthData.write(to: projectRootDir.appendingPathComponent(depthRel), options: .atomic)
                     script.scenes[i].depthFile = depthRel
                 }
             }
@@ -76,20 +183,96 @@ enum DirectorBundleManager {
         // Analyze audio track for beat-synced impulses
         var audioPlan = AudioChoreographyPlan.empty
         if let audioFile = script.audio?.voFile ?? script.audio?.bgmFile {
-            let aURL = unpackedDir.appendingPathComponent(audioFile)
+            let aURL = projectRootDir.appendingPathComponent(audioFile)
             if FileManager.default.fileExists(atPath: aURL.path) {
                 let analyzed = await AudioChoreographer.analyze(audioURL: aURL)
                 audioPlan = analyzed.plan
             }
         }
 
-        return LoadedDirectorProject(script: script, workingDirectory: unpackedDir, audioPlan: audioPlan)
+        return LoadedDirectorProject(script: script, workingDirectory: projectRootDir, audioPlan: audioPlan)
     }
 
+    static func loadBundle(from externalURL: URL) async throws -> LoadedDirectorProject {
+        let staged = try stageExternalFile(from: externalURL)
+        return try await loadStagedBundle(at: staged)
+    }
 
     static func loadBundle(fromRemoteURL remoteURL: URL) async throws -> LoadedDirectorProject {
-        let (tempURL, _) = try await URLSession.shared.download(from: remoteURL)
-        return try await loadBundle(from: tempURL)
+        var request = URLRequest(url: remoteURL)
+        request.timeoutInterval = 120
+        let (tempURL, response): (URL, URLResponse)
+        do {
+            (tempURL, response) = try await URLSession.shared.download(for: request)
+        } catch {
+            throw BundleLoadError.stageFailed(stage: "URL Download", detail: error.localizedDescription)
+        }
+
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw BundleLoadError.httpError(http.statusCode)
+        }
+
+        if !MiniZipReader.hasZipMagicBytes(at: tempURL) {
+            if let headData = try? Data(contentsOf: tempURL, options: .mappedIfSafe).prefix(64),
+               let headStr = String(data: headData, encoding: .utf8)?.lowercased(),
+               (headStr.contains("<html") || headStr.contains("<!doctype")) {
+                throw BundleLoadError.htmlInsteadOfZip
+            }
+            throw BundleLoadError.invalidZipFile(remoteURL.lastPathComponent.isEmpty ? "downloaded file" : remoteURL.lastPathComponent)
+        }
+
+        let stageDir = bundlesRoot.appendingPathComponent("url_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        let suggested = remoteURL.lastPathComponent.isEmpty ? "remote_bundle.gtmythos" : remoteURL.lastPathComponent
+        let localArchive = stageDir.appendingPathComponent(suggested)
+        try? FileManager.default.removeItem(at: localArchive)
+        try FileManager.default.moveItem(at: tempURL, to: localArchive)
+
+        return try await loadStagedBundle(at: localArchive)
+    }
+
+    private static func findDirectorScript(in directory: URL) -> URL? {
+        let direct = directory.appendingPathComponent("director_script.json")
+        if FileManager.default.fileExists(atPath: direct.path) {
+            return direct
+        }
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        var candidates: [URL] = []
+        for case let fileURL as URL in enumerator {
+            if fileURL.path.contains("__MACOSX") { continue }
+            if fileURL.lastPathComponent.lowercased() == "director_script.json" {
+                candidates.append(fileURL)
+            }
+        }
+        return candidates.min(by: { $0.pathComponents.count < $1.pathComponents.count })
+    }
+
+    private static func describeDecodingError(_ error: Error) -> String {
+        guard let decErr = error as? DecodingError else {
+            return error.localizedDescription
+        }
+        switch decErr {
+        case .keyNotFound(let key, let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "Missing key '\(key.stringValue)' at '\(path.isEmpty ? "root" : path)'."
+        case .typeMismatch(let type, let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "Type mismatch for \(type) at '\(path.isEmpty ? "root" : path)': \(ctx.debugDescription)"
+        case .valueNotFound(let type, let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "Null value for \(type) at '\(path.isEmpty ? "root" : path)'."
+        case .dataCorrupted(let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "Corrupted JSON at '\(path.isEmpty ? "root" : path)': \(ctx.debugDescription)"
+        @unknown default:
+            return decErr.localizedDescription
+        }
     }
 
     // MARK: - Mode 2: Auto-Magic Reel (Pick 1–8 Photos + Vibe -> Done)

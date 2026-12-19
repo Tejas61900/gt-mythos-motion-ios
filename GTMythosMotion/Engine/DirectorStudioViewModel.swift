@@ -4,6 +4,17 @@ import UIKit
 import AVFoundation
 import Photos
 
+struct StudioErrorAlert: Identifiable, Equatable {
+    let id = UUID()
+    let stage: String
+    let message: String
+
+    var copyableSummary: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.0"
+        return "[GT Mythos Motion v\(version) | \(stage)] \(message)"
+    }
+}
+
 @MainActor
 final class DirectorStudioViewModel: ObservableObject {
     @Published var activeProject: LoadedDirectorProject?
@@ -14,6 +25,10 @@ final class DirectorStudioViewModel: ObservableObject {
     @Published var isLoadingProject: Bool = false
     @Published var loadingMessage: String = ""
     @Published var statusToast: String?
+    @Published var activeErrorAlert: StudioErrorAlert?
+
+    // Saved Bundles auto-scanner ("On My iPhone > GT Mythos Motion")
+    @Published var savedFileBundles: [URL] = []
 
     // 1-Tap Render & Save state
     @Published var isRendering: Bool = false
@@ -32,12 +47,17 @@ final class DirectorStudioViewModel: ObservableObject {
 
     init() {
         self.renderer = MythosRendererV2()
+        refreshSavedBundles()
         startPlaybackClock()
     }
 
     deinit {
         playbackTimer?.invalidate()
         renderTask?.cancel()
+    }
+
+    func refreshSavedBundles() {
+        savedFileBundles = DirectorBundleManager.scanSavedBundlesInDocuments()
     }
 
     private func startPlaybackClock() {
@@ -92,21 +112,60 @@ final class DirectorStudioViewModel: ObservableObject {
         previewAudioPlayer?.currentTime = currentTime
     }
 
-    // MARK: - Mode 1: Open .gtmythos Director Bundle
+    // MARK: - Mode 1: Open .gtmythos Director Bundle (Synchronous Stage -> Async Load)
 
     func openDirectorBundle(url: URL) {
         isLoadingProject = true
-        loadingMessage = "Unpacking .gtmythos Director Bundle..."
+        loadingMessage = "Staging & unpacking .gtmythos Director Bundle..."
         renderedVideoURL = nil
         savedToPhotosBanner = nil
+        activeErrorAlert = nil
+
+        // Synchronously stage via NSFileCoordinator BEFORE entering an async Task
+        // so security-scoped access and iCloud/Files provider handles never expire.
+        let stagedArchive: URL
+        do {
+            stagedArchive = try DirectorBundleManager.stageExternalFile(from: url)
+        } catch {
+            isLoadingProject = false
+            presentError(error, defaultStage: "File Staging")
+            return
+        }
 
         Task {
             do {
-                let loaded = try await DirectorBundleManager.loadBundle(from: url)
+                let loaded = try await DirectorBundleManager.loadStagedBundle(at: stagedArchive)
                 activateProject(loaded)
                 showToast("Loaded \"\(loaded.script.title)\" (\(loaded.script.scenes.count) scenes)")
             } catch {
-                showToast(error.localizedDescription)
+                presentError(error, defaultStage: "Bundle Import")
+            }
+            isLoadingProject = false
+        }
+    }
+
+    func openDirectorBundle(fromRemoteURLString rawURL: String) {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            presentError(BundleLoadError.invalidRemoteURL, defaultStage: "URL Download")
+            return
+        }
+
+        isLoadingProject = true
+        loadingMessage = "Downloading .gtmythos bundle from URL..."
+        renderedVideoURL = nil
+        savedToPhotosBanner = nil
+        activeErrorAlert = nil
+
+        Task {
+            do {
+                let loaded = try await DirectorBundleManager.loadBundle(fromRemoteURL: url)
+                activateProject(loaded)
+                showToast("Downloaded \"\(loaded.script.title)\" (\(loaded.script.scenes.count) scenes)")
+            } catch {
+                presentError(error, defaultStage: "URL Download")
             }
             isLoadingProject = false
         }
@@ -151,6 +210,7 @@ final class DirectorStudioViewModel: ObservableObject {
         renderedVideoURL = nil
         savedToPhotosBanner = nil
         renderer?.clearCache()
+        refreshSavedBundles()
     }
 
     private func activateProject(_ project: LoadedDirectorProject) {
@@ -224,6 +284,7 @@ final class DirectorStudioViewModel: ObservableObject {
         renderProgress = 0.0
         renderedVideoURL = nil
         savedToPhotosBanner = nil
+        activeErrorAlert = nil
         UIApplication.shared.isIdleTimerDisabled = true
 
         let fps = exportFPS
@@ -254,7 +315,10 @@ final class DirectorStudioViewModel: ObservableObject {
                     UIApplication.shared.isIdleTimerDisabled = false
                     self?.isRendering = false
                     if !(error is CancellationError) {
-                        self?.showToast(error.localizedDescription)
+                        if let expErr = error as? MultiSceneExportError, case .cancelled = expErr {
+                            return
+                        }
+                        self?.presentError(error, defaultStage: "Video Export")
                     }
                 }
             }
@@ -289,6 +353,16 @@ final class DirectorStudioViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func presentError(_ error: Error, defaultStage: String) {
+        let stage: String
+        if let bundleErr = error as? BundleLoadError {
+            stage = bundleErr.stageName
+        } else {
+            stage = defaultStage
+        }
+        activeErrorAlert = StudioErrorAlert(stage: stage, message: error.localizedDescription)
     }
 
     func showToast(_ message: String) {
