@@ -3,7 +3,7 @@ import MediaPlayer
 import os
 
 /// Manages iOS `AVAudioSession` (background audio), `AVAudioEngine` + `AVAudioSourceNode`,
-/// and Lock Screen / Control Center Now Playing controls.
+/// audio route changes, and Lock Screen / Control Center Now Playing controls.
 final class AudioStreamEngine: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
@@ -19,14 +19,18 @@ final class AudioStreamEngine: @unchecked Sendable {
     var onInterruptionEnded: (() -> Void)?
 
     private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
 
     init() {
         setupRemoteCommands()
-        observeInterruptions()
+        observeSessionNotifications()
     }
 
     deinit {
         if let obs = interruptionObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = routeChangeObserver {
             NotificationCenter.default.removeObserver(obs)
         }
         stop()
@@ -148,10 +152,13 @@ final class AudioStreamEngine: @unchecked Sendable {
         }
     }
 
-    private func observeInterruptions() {
-        interruptionObserver = NotificationCenter.default.addObserver(
+    private func observeSessionNotifications() {
+        let nc = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+
+        interruptionObserver = nc.addObserver(
             forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
+            object: session,
             queue: .main
         ) { [weak self] note in
             guard let info = note.userInfo,
@@ -160,6 +167,15 @@ final class AudioStreamEngine: @unchecked Sendable {
             if type == .ended {
                 self?.onInterruptionEnded?()
             }
+        }
+
+        routeChangeObserver = nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.sourceNode != nil, !self.engine.isRunning else { return }
+            try? self.engine.start()
         }
     }
 }

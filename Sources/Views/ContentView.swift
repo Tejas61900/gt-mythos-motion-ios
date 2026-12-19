@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var vm = AudioShareViewModel()
     @State private var showLogs = false
+    @FocusState private var isInputFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -21,13 +22,19 @@ struct ContentView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Audio Share")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    AudioRoutePicker()
+                        .frame(width: 28, height: 28)
                     Button {
                         withAnimation { showLogs.toggle() }
                     } label: {
                         Image(systemName: showLogs ? "terminal.fill" : "terminal")
                     }
                     .accessibilityLabel("Toggle Logs")
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { isInputFocused = false }
                 }
             }
         }
@@ -73,6 +80,7 @@ struct ContentView: View {
                     TextField("192.168.1.105", text: $vm.host)
                         .keyboardType(.decimalPad)
                         .textFieldStyle(.roundedBorder)
+                        .focused($isInputFocused)
                         .disabled(vm.state.isActive)
                 }
 
@@ -82,6 +90,7 @@ struct ContentView: View {
                         .keyboardType(.numberPad)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 90)
+                        .focused($isInputFocused)
                         .disabled(vm.state.isActive)
                 }
             }
@@ -108,6 +117,7 @@ struct ContentView: View {
 
     private var playButtonSection: some View {
         Button {
+            isInputFocused = false
             vm.togglePlayback()
         } label: {
             HStack(spacing: 12) {
@@ -164,6 +174,7 @@ struct ContentView: View {
             }
 
             Toggle("Auto-Reconnect on Drop", isOn: $vm.autoReconnect)
+            Toggle("Keep Screen Awake", isOn: $vm.keepScreenAwake)
         }
         .padding()
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))

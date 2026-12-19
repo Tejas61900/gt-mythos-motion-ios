@@ -3,8 +3,11 @@ name: Build Unsigned iOS IPA
 on:
   push:
     branches: [ main, audio-share-ios ]
-    tags: [ 'v*' ]
+    tags: [ 'audio-share-v*' ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-ipa:
@@ -47,7 +50,20 @@ jobs:
           path: AudioShare-iOS.ipa
 
       - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/audio-share-v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "Audio Share iOS (${{ github.ref_name }})"
+          body: |
+            Native iOS 16+ SwiftUI + `AVAudioEngine` client port of [mkckr0/audio-share](https://github.com/mkckr0/audio-share).
+
+            ### Highlights
+            - 100% protocol-compatible with `AudioShareServer.exe` (Windows) and `as-cmd` (Linux/Windows)
+            - Custom 1024×1024 app icon & matching AccentColor
+            - Background audio with screen locked + Lock Screen / Control Center media controls
+            - Output route picker (Speaker / AirPods / Bluetooth / AirPlay)
+            - All 5 PCM encodings, configurable 20–150 ms buffer, +18 dB soft-clipped loudness boost, auto-reconnect, and Keep Screen Awake toggle
+
+            ### Sideload
+            Download **`AudioShare-iOS.ipa`** below and install via **SideStore** or **AltStore**.
           files: AudioShare-iOS.ipa

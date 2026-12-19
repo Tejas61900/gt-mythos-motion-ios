@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct LogEntry: Identifiable, Equatable {
     let id = UUID()
@@ -43,8 +44,13 @@ final class AudioShareViewModel: ObservableObject {
         didSet { audioEngine.setTargetBuffer(ms: targetBufferMs) }
     }
     @AppStorage("as_auto_reconnect") var autoReconnect: Bool = true
+    @AppStorage("as_keep_awake") var keepScreenAwake: Bool = false {
+        didSet { updateIdleTimer() }
+    }
 
-    @Published private(set) var state: ConnectionState = .disconnected
+    @Published private(set) var state: ConnectionState = .disconnected {
+        didSet { updateIdleTimer() }
+    }
     @Published private(set) var activeFormat: AudioShareFormat?
     @Published private(set) var statusMessage: String = "Ready to connect"
     @Published private(set) var bufferFillMs: Double = 0
@@ -77,6 +83,7 @@ final class AudioShareViewModel: ObservableObject {
     }
 
     func togglePlayback() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if state.isActive {
             stop()
         } else {
@@ -123,6 +130,7 @@ final class AudioShareViewModel: ObservableObject {
                         self?.state = .streaming
                         self?.statusMessage = "Streaming from \(hostLabel)"
                         self?.startStatsTimer()
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }
                 },
                 onAudioData: { [weak self] data in
@@ -152,6 +160,10 @@ final class AudioShareViewModel: ObservableObject {
         kbps = 0
         statusMessage = "Stopped"
         appendLog("Stopped")
+    }
+
+    private func updateIdleTimer() {
+        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && state.isActive
     }
 
     private func handleConnectionError(_ error: Error) {
