@@ -176,36 +176,89 @@ final class LANServerScanner: Sendable {
         return b0 | b1 | b2 | b3
     }
 
-    /// Returns the iPhone's current Wi-Fi IPv4 address (`en0`), if connected.
-    static func wifiIPv4Address() -> String? {
+    /// Returns the iPhone's current Wi-Fi IPv4 address using a non-sending UDP route lookup
+    /// (`getsockname` + `inet_ntop`), falling back to scanning active `en*` IPv4 interfaces.
+    static func wifiIPv4Address(preferringHost: String? = nil) -> String? {
+        let targets = [preferringHost?.trimmingCharacters(in: .whitespacesAndNewlines), "192.168.1.1", "10.0.0.1", "192.168.0.1"]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+
+        for target in targets {
+            if let ip = routeIPv4Address(to: target), isPrivateLANIPv4(ip) {
+                return ip
+            }
+        }
+
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
 
+        var fallback: String?
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
         while let current = ptr {
             let interface = current.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
-            if addrFamily == UInt8(AF_INET) {
+            let flags = Int32(interface.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            if isUp && !isLoopback, let addrPtr = interface.ifa_addr, addrPtr.pointee.sa_family == UInt8(AF_INET) {
                 let name = String(cString: interface.ifa_name)
-                if name == "en0" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    let result = getnameinfo(
-                        interface.ifa_addr,
-                        socklen_t(interface.ifa_addr.pointee.sa_len),
-                        &hostname,
-                        socklen_t(hostname.count),
-                        nil,
-                        0,
-                        NI_NUMERICHOST
-                    )
-                    if result == 0 {
-                        return String(cString: hostname)
+                if name.hasPrefix("en") {
+                    var sin = addrPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                    var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                    if inet_ntop(AF_INET, &sin.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil {
+                        let ip = String(cString: buf)
+                        if isPrivateLANIPv4(ip) {
+                            if name == "en0" { return ip }
+                            fallback = fallback ?? ip
+                        }
                     }
                 }
             }
             ptr = interface.ifa_next
         }
-        return nil
+        return fallback
+    }
+
+    private static func routeIPv4Address(to host: String) -> String? {
+        var dest = sockaddr_in()
+        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dest.sin_family = sa_family_t(AF_INET)
+        dest.sin_port = UInt16(80).bigEndian
+        guard inet_pton(AF_INET, host, &dest.sin_addr) == 1 else { return nil }
+
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        let connected = withUnsafePointer(to: &dest) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard connected == 0 else { return nil }
+
+        var local = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let got = withUnsafeMutablePointer(to: &local) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &len)
+            }
+        }
+        guard got == 0 else { return nil }
+
+        var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard inet_ntop(AF_INET, &local.sin_addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { return nil }
+        return String(cString: buf)
+    }
+
+    private static func isPrivateLANIPv4(_ ip: String) -> Bool {
+        if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") { return true }
+        if ip.hasPrefix("172.") {
+            let parts = ip.split(separator: ".")
+            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) {
+                return true
+            }
+        }
+        return false
     }
 }

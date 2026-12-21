@@ -135,10 +135,10 @@ final class AudioShareViewModel: ObservableObject {
     }
 
     func startProxy() {
-        localWiFiIP = LANServerScanner.wifiIPv4Address() ?? "Unavailable"
+        localWiFiIP = LANServerScanner.wifiIPv4Address(preferringHost: host) ?? "Unavailable"
         let port = UInt16(proxyPortText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8080
         do {
-            try cellularProxy.start(port: port)
+            try cellularProxy.start(port: port, preferredHost: host)
             startProxyStatsTimer()
         } catch {
             proxyStatusText = error.localizedDescription
@@ -169,7 +169,7 @@ final class AudioShareViewModel: ObservableObject {
                 self.proxyActiveConns = self.cellularProxy.activeConnectionCount
                 self.proxyTotalMB = Double(total) / (1024.0 * 1024.0)
                 self.proxySpeedMbps = (Double(delta) * 8.0) / 1_000_000.0
-                self.localWiFiIP = LANServerScanner.wifiIPv4Address() ?? self.localWiFiIP
+                self.localWiFiIP = LANServerScanner.wifiIPv4Address(preferringHost: self.host) ?? self.localWiFiIP
             }
         }
     }
