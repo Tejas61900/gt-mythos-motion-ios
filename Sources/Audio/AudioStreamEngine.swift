@@ -2,10 +2,31 @@ import AVFoundation
 import MediaPlayer
 import os
 
+struct EQPreset: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let gains: [Float] // 5 bands: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz
+
+    static let all: [EQPreset] = [
+        EQPreset(id: "flat", name: "Flat", gains: [0, 0, 0, 0, 0]),
+        EQPreset(id: "bass", name: "Bass", gains: [6, 3, 0, 0, 1]),
+        EQPreset(id: "vocal", name: "Vocal", gains: [-2, -1, 4, 5, 2]),
+        EQPreset(id: "cinema", name: "Cinema", gains: [4, 2, 0, 3, 4]),
+        EQPreset(id: "treble", name: "Treble", gains: [0, 0, 1, 4, 6])
+    ]
+}
+
 /// Manages iOS `AVAudioSession` (background audio), `AVAudioEngine` + `AVAudioSourceNode`,
-/// audio route changes, and Lock Screen / Control Center Now Playing controls.
+/// 5-Band `AVAudioUnitEQ`, route changes, and Lock Screen / Control Center Now Playing controls.
 final class AudioStreamEngine: @unchecked Sendable {
+    static let eqFrequencies: [Float] = [60, 230, 910, 3600, 14000]
+    static let eqLabels: [String] = ["60Hz", "230Hz", "910Hz", "3.6k", "14k"]
+
     private let engine = AVAudioEngine()
+    private let preEQMixer = AVAudioMixerNode()
+    private let eqNode = AVAudioUnitEQ(numberOfBands: 5)
+    private var isEQAttached = false
+
     private var sourceNode: AVAudioSourceNode?
     private var ringBuffer: PCMRingBuffer?
     private var currentFormat: AudioShareFormat?
@@ -13,6 +34,8 @@ final class AudioStreamEngine: @unchecked Sendable {
     private let gainLock = OSAllocatedUnfairLock()
     private var _volume: Float = 1.0
     private var _boostDB: Float = 0.0
+    private var _eqEnabled: Bool = false
+    private var _eqGains: [Float] = [0, 0, 0, 0, 0]
 
     var onRemotePlayPause: (() -> Void)?
     var onRemoteStop: (() -> Void)?
@@ -22,6 +45,7 @@ final class AudioStreamEngine: @unchecked Sendable {
     private var routeChangeObserver: NSObjectProtocol?
 
     init() {
+        configureEQBands()
         setupRemoteCommands()
         observeSessionNotifications()
     }
@@ -52,12 +76,50 @@ final class AudioStreamEngine: @unchecked Sendable {
         ringBuffer?.updateTargetBuffer(ms: ms)
     }
 
+    func setEQEnabled(_ enabled: Bool) {
+        gainLock.withLock { _eqEnabled = enabled }
+        eqNode.bypass = !enabled
+    }
+
+    func setEQBand(index: Int, gainDB: Float) {
+        guard index >= 0 && index < eqNode.bands.count else { return }
+        let clamped = max(-12.0, min(gainDB, 12.0))
+        gainLock.withLock { _eqGains[index] = clamped }
+        eqNode.bands[index].gain = clamped
+    }
+
+    func setEQGains(_ gains: [Float]) {
+        for i in 0..<min(gains.count, eqNode.bands.count) {
+            setEQBand(index: i, gainDB: gains[i])
+        }
+    }
+
+    private func configureEQBands() {
+        for (i, freq) in Self.eqFrequencies.enumerated() {
+            let band = eqNode.bands[i]
+            if i == 0 {
+                band.filterType = .lowShelf
+            } else if i == Self.eqFrequencies.count - 1 {
+                band.filterType = .highShelf
+            } else {
+                band.filterType = .parametric
+            }
+            band.frequency = freq
+            band.bandwidth = 1.0
+            band.gain = 0.0
+            band.bypass = false
+        }
+        eqNode.bypass = true
+    }
+
     func configureAndStart(format: AudioShareFormat, targetBufferMs: Double, hostLabel: String) throws {
         stop()
 
+        // NOTE: With `.playback`, iOS natively routes to Bluetooth A2DP (AirPods) and AirPlay.
+        // Passing `.allowBluetooth` or `.allowAirPlay` with `.playback` throws OSStatus -50 (paramErr).
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, options: [.allowBluetooth, .allowBluetoothA2DP, .allowAirPlay])
-        try session.setPreferredIOBufferDuration(0.010)
+        try session.setCategory(.playback, mode: .default, options: [])
+        try? session.setPreferredIOBufferDuration(0.010)
         try session.setActive(true)
 
         let outChannels = max(1, min(format.channels, 2))
@@ -97,7 +159,33 @@ final class AudioStreamEngine: @unchecked Sendable {
 
         self.sourceNode = node
         engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: streamFormat)
+
+        if !isEQAttached {
+            engine.attach(preEQMixer)
+            engine.attach(eqNode)
+            isEQAttached = true
+        }
+
+        // Apply saved EQ state
+        let (eqOn, savedGains) = gainLock.withLock { (_eqEnabled, _eqGains) }
+        eqNode.bypass = !eqOn
+        for i in 0..<min(savedGains.count, eqNode.bands.count) {
+            eqNode.bands[i].gain = savedGains[i]
+        }
+
+        // Route: sourceNode -> preEQMixer (resamples/upmixes safely) -> eqNode -> mainMixerNode
+        let hwFormat = engine.mainMixerNode.outputFormat(forBus: 0)
+        let processingFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: hwFormat.sampleRate > 0 ? hwFormat.sampleRate : 48000,
+            channels: 2,
+            interleaved: false
+        )
+
+        engine.connect(node, to: preEQMixer, format: streamFormat)
+        engine.connect(preEQMixer, to: eqNode, format: processingFormat)
+        engine.connect(eqNode, to: engine.mainMixerNode, format: processingFormat)
+
         engine.prepare()
         try engine.start()
 

@@ -13,6 +13,7 @@ struct ContentView: View {
                     connectionCard
                     playButtonSection
                     audioControlsCard
+                    equalizerCard
                     if showLogs {
                         logsCard
                     }
@@ -70,9 +71,28 @@ struct ContentView: View {
 
     private var connectionCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("PC Server Address")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("PC Server Address")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    isInputFocused = false
+                    vm.scanLAN()
+                } label: {
+                    HStack(spacing: 5) {
+                        if vm.isScanningLAN {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                        }
+                        Text(vm.isScanningLAN ? "Scanning…" : "Scan LAN")
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .disabled(vm.isScanningLAN || vm.state.isActive)
+            }
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -93,6 +113,41 @@ struct ContentView: View {
                         .focused($isInputFocused)
                         .disabled(vm.state.isActive)
                 }
+            }
+
+            if !vm.discoveredServers.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(vm.discoveredServers) { server in
+                        Button {
+                            vm.selectDiscoveredServer(server)
+                        } label: {
+                            HStack {
+                                Image(systemName: "desktopcomputer")
+                                    .foregroundStyle(Color.accentColor)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(server.host):\(server.port)")
+                                        .font(.subheadline.monospacedDigit().weight(.medium))
+                                    Text(server.format.summaryText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text("Connect")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else if let msg = vm.scanMessage {
+                Text(msg)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if let fmt = vm.activeFormat {
@@ -175,6 +230,50 @@ struct ContentView: View {
 
             Toggle("Auto-Reconnect on Drop", isOn: $vm.autoReconnect)
             Toggle("Keep Screen Awake", isOn: $vm.keepScreenAwake)
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var equalizerCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle(isOn: $vm.eqEnabled) {
+                Label("5-Band Equalizer", systemImage: "slider.vertical.3")
+                    .font(.subheadline.weight(.semibold))
+            }
+
+            if vm.eqEnabled {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(EQPreset.all) { preset in
+                            Button(preset.name) {
+                                vm.applyEQPreset(preset)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color(.tertiarySystemGroupedBackground), in: Capsule())
+                        }
+                    }
+                }
+
+                VStack(spacing: 10) {
+                    ForEach(0..<5, id: \.self) { idx in
+                        let binding = vm.eqBinding(for: idx)
+                        HStack(spacing: 10) {
+                            Text(AudioStreamEngine.eqLabels[idx])
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, alignment: .leading)
+                            Slider(value: binding, in: -12...12, step: 1)
+                            Text(String(format: "%+.0f dB", binding.wrappedValue))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 46, alignment: .trailing)
+                        }
+                    }
+                }
+            }
         }
         .padding()
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))

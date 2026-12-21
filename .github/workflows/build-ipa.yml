@@ -57,12 +57,10 @@ jobs:
           body: |
             Native iOS 16+ SwiftUI + `AVAudioEngine` client port of [mkckr0/audio-share](https://github.com/mkckr0/audio-share).
 
-            ### Highlights
-            - 100% protocol-compatible with `AudioShareServer.exe` (Windows) and `as-cmd` (Linux/Windows)
-            - Custom 1024×1024 app icon & matching AccentColor
-            - Background audio with screen locked + Lock Screen / Control Center media controls
-            - Output route picker (Speaker / AirPods / Bluetooth / AirPlay)
-            - All 5 PCM encodings, configurable 20–150 ms buffer, +18 dB soft-clipped loudness boost, auto-reconnect, and Keep Screen Awake toggle
+            ### What's New in v1.1.0
+            - **Fixed `OSStatus error -50`** on iOS playback start (`AVAudioSession.setCategory(.playback, options: [])` — natively routes to iPhone speaker, AirPods, Bluetooth A2DP, and AirPlay)
+            - **Automatic LAN Server Discovery:** Tap **Scan LAN** to find running Windows/Linux Audio Share servers on your Wi-Fi subnet with live format verification
+            - **5-Band Equalizer (`AVAudioUnitEQ`):** Real-time 60Hz / 230Hz / 910Hz / 3.6kHz / 14kHz sliders (-12 to +12 dB) with Flat, Bass, Vocal, Cinema, and Treble presets
 
             ### Sideload
             Download **`AudioShare-iOS.ipa`** below and install via **SideStore** or **AltStore**.

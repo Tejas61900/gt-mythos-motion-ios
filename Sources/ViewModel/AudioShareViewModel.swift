@@ -48,6 +48,16 @@ final class AudioShareViewModel: ObservableObject {
         didSet { updateIdleTimer() }
     }
 
+    // 5-Band EQ persistent settings
+    @AppStorage("as_eq_enabled") var eqEnabled: Bool = false {
+        didSet { audioEngine.setEQEnabled(eqEnabled) }
+    }
+    @AppStorage("as_eq_b0") var eqBand0: Double = 0.0 { didSet { audioEngine.setEQBand(index: 0, gainDB: Float(eqBand0)) } }
+    @AppStorage("as_eq_b1") var eqBand1: Double = 0.0 { didSet { audioEngine.setEQBand(index: 1, gainDB: Float(eqBand1)) } }
+    @AppStorage("as_eq_b2") var eqBand2: Double = 0.0 { didSet { audioEngine.setEQBand(index: 2, gainDB: Float(eqBand2)) } }
+    @AppStorage("as_eq_b3") var eqBand3: Double = 0.0 { didSet { audioEngine.setEQBand(index: 3, gainDB: Float(eqBand3)) } }
+    @AppStorage("as_eq_b4") var eqBand4: Double = 0.0 { didSet { audioEngine.setEQBand(index: 4, gainDB: Float(eqBand4)) } }
+
     @Published private(set) var state: ConnectionState = .disconnected {
         didSet { updateIdleTimer() }
     }
@@ -57,16 +67,25 @@ final class AudioShareViewModel: ObservableObject {
     @Published private(set) var kbps: Double = 0
     @Published private(set) var logs: [LogEntry] = []
 
+    // LAN Discovery state
+    @Published private(set) var isScanningLAN: Bool = false
+    @Published private(set) var discoveredServers: [DiscoveredServer] = []
+    @Published private(set) var scanMessage: String?
+
     private let netClient = AudioShareNetClient()
     private let audioEngine = AudioStreamEngine()
+    private let lanScanner = LANServerScanner()
     private var retryTask: Task<Void, Never>?
     private var statsTask: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
 
     private let bytesCounter = BytesCounter()
 
     init() {
         audioEngine.setVolume(Float(volume))
         audioEngine.setBoostDB(Float(boostDB))
+        audioEngine.setEQEnabled(eqEnabled)
+        audioEngine.setEQGains([Float(eqBand0), Float(eqBand1), Float(eqBand2), Float(eqBand3), Float(eqBand4)])
 
         audioEngine.onRemotePlayPause = { [weak self] in
             Task { @MainActor in self?.togglePlayback() }
@@ -80,6 +99,57 @@ final class AudioShareViewModel: ObservableObject {
                 self.start()
             }
         }
+    }
+
+    func eqBinding(for index: Int) -> Binding<Double> {
+        switch index {
+        case 0: return Binding(get: { self.eqBand0 }, set: { self.eqBand0 = $0 })
+        case 1: return Binding(get: { self.eqBand1 }, set: { self.eqBand1 = $0 })
+        case 2: return Binding(get: { self.eqBand2 }, set: { self.eqBand2 = $0 })
+        case 3: return Binding(get: { self.eqBand3 }, set: { self.eqBand3 = $0 })
+        default: return Binding(get: { self.eqBand4 }, set: { self.eqBand4 = $0 })
+        }
+    }
+
+    func applyEQPreset(_ preset: EQPreset) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        eqEnabled = true
+        eqBand0 = Double(preset.gains[0])
+        eqBand1 = Double(preset.gains[1])
+        eqBand2 = Double(preset.gains[2])
+        eqBand3 = Double(preset.gains[3])
+        eqBand4 = Double(preset.gains[4])
+    }
+
+    func scanLAN() {
+        scanTask?.cancel()
+        let port = UInt16(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 65530
+        isScanningLAN = true
+        scanMessage = "Scanning local Wi-Fi on port \(port)…"
+        discoveredServers = []
+        appendLog("LAN scan started (port \(port))")
+
+        let currentHost = host
+        scanTask = Task { [weak self] in
+            guard let self else { return }
+            let results = await self.lanScanner.scan(port: port, priorityHost: currentHost)
+            guard !Task.isCancelled else { return }
+            self.discoveredServers = results
+            self.isScanningLAN = false
+            if results.isEmpty {
+                self.scanMessage = "No Audio Share servers found on port \(port)."
+                self.appendLog("LAN scan: 0 servers found")
+            } else {
+                self.scanMessage = "Found \(results.count) server\(results.count == 1 ? "" : "s"). Tap to connect."
+                self.appendLog("LAN scan: found \(results.map(\.host).joined(separator: ", "))")
+            }
+        }
+    }
+
+    func selectDiscoveredServer(_ server: DiscoveredServer) {
+        host = server.host
+        portText = String(server.port)
+        start()
     }
 
     func togglePlayback() {
