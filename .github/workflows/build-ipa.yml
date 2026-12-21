@@ -57,10 +57,10 @@ jobs:
           body: |
             Native iOS 16+ SwiftUI + `AVAudioEngine` client port of [mkckr0/audio-share](https://github.com/mkckr0/audio-share).
 
-            ### What's New in v1.1.0
-            - **Fixed `OSStatus error -50`** on iOS playback start (`AVAudioSession.setCategory(.playback, options: [])` — natively routes to iPhone speaker, AirPods, Bluetooth A2DP, and AirPlay)
-            - **Automatic LAN Server Discovery:** Tap **Scan LAN** to find running Windows/Linux Audio Share servers on your Wi-Fi subnet with live format verification
-            - **5-Band Equalizer (`AVAudioUnitEQ`):** Real-time 60Hz / 230Hz / 910Hz / 3.6kHz / 14kHz sliders (-12 to +12 dB) with Flat, Bass, Vocal, Cinema, and Treble presets
+            ### What's New in v1.2.0
+            - **1-Tap 5G LAN Proxy (`CellularLANProxy`):** Shares your iPhone's 5G/4G internet to your Windows PC over your local router (`HTTP` + `HTTPS CONNECT` proxy on port `8080` with `requiredInterfaceType = .cellular`—no USB cable, no Wi-Fi dongle, and no router changes needed)
+            - Live proxy telemetry: active connections, live Mbps speed, and total MB transferred
+            - Includes all v1.1.0 features: `OSStatus -50` fix, automatic LAN server discovery (**Scan LAN**), and **5-Band Equalizer** with presets
 
             ### Sideload
             Download **`AudioShare-iOS.ipa`** below and install via **SideStore** or **AltStore**.

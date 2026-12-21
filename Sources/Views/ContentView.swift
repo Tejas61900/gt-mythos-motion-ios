@@ -12,6 +12,7 @@ struct ContentView: View {
                     statusHeader
                     connectionCard
                     playButtonSection
+                    cellularProxyCard
                     audioControlsCard
                     equalizerCard
                     if showLogs {
@@ -187,6 +188,69 @@ struct ContentView: View {
             .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
+    }
+
+    private var cellularProxyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Share 5G Proxy to PC", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Circle()
+                    .fill(vm.isProxyRunning ? Color.green : Color.gray.opacity(0.5))
+                    .frame(width: 10, height: 10)
+            }
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("iPhone Proxy Address")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("\(vm.localWiFiIP):\(vm.proxyPortText)")
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                TextField("8080", text: $vm.proxyPortText)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 72)
+                    .focused($isInputFocused)
+                    .disabled(vm.isProxyRunning)
+            }
+
+            Button {
+                isInputFocused = false
+                vm.toggleProxy()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: vm.isProxyRunning ? "stop.circle.fill" : "bolt.fill")
+                    Text(vm.isProxyRunning ? "Stop 5G Proxy" : "Start 5G Proxy")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(vm.isProxyRunning ? Color.orange : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(vm.isProxyRunning ? .white : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+
+            if vm.isProxyRunning {
+                HStack(spacing: 14) {
+                    Label("\(vm.proxyActiveConns) conn", systemImage: "link")
+                    Label(String(format: "%.1f Mbps", vm.proxySpeedMbps), systemImage: "speedometer")
+                    Label(String(format: "%.1f MB", vm.proxyTotalMB), systemImage: "arrow.up.arrow.down")
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+
+            Text("Set this IP & Port in Windows Settings → Network & internet → Proxy. Forces traffic over 5G/4G; stays alive in background while Audio Share is active.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var audioControlsCard: some View {

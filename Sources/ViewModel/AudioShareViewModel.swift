@@ -58,6 +58,9 @@ final class AudioShareViewModel: ObservableObject {
     @AppStorage("as_eq_b3") var eqBand3: Double = 0.0 { didSet { audioEngine.setEQBand(index: 3, gainDB: Float(eqBand3)) } }
     @AppStorage("as_eq_b4") var eqBand4: Double = 0.0 { didSet { audioEngine.setEQBand(index: 4, gainDB: Float(eqBand4)) } }
 
+    // 5G LAN Proxy persistent port
+    @AppStorage("as_proxy_port") var proxyPortText: String = "8080"
+
     @Published private(set) var state: ConnectionState = .disconnected {
         didSet { updateIdleTimer() }
     }
@@ -72,12 +75,25 @@ final class AudioShareViewModel: ObservableObject {
     @Published private(set) var discoveredServers: [DiscoveredServer] = []
     @Published private(set) var scanMessage: String?
 
+    // 5G LAN Proxy state
+    @Published private(set) var isProxyRunning: Bool = false {
+        didSet { updateIdleTimer() }
+    }
+    @Published private(set) var proxyStatusText: String = "Off"
+    @Published private(set) var localWiFiIP: String = LANServerScanner.wifiIPv4Address() ?? "Unavailable"
+    @Published private(set) var proxyActiveConns: Int = 0
+    @Published private(set) var proxyTotalMB: Double = 0
+    @Published private(set) var proxySpeedMbps: Double = 0
+
     private let netClient = AudioShareNetClient()
     private let audioEngine = AudioStreamEngine()
     private let lanScanner = LANServerScanner()
+    private let cellularProxy = CellularLANProxy()
+
     private var retryTask: Task<Void, Never>?
     private var statsTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
+    private var proxyStatsTask: Task<Void, Never>?
 
     private let bytesCounter = BytesCounter()
 
@@ -97,6 +113,63 @@ final class AudioShareViewModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.state == .streaming else { return }
                 self.start()
+            }
+        }
+
+        cellularProxy.onStatusChange = { [weak self] running, msg in
+            Task { @MainActor in
+                self?.isProxyRunning = running
+                self?.proxyStatusText = msg
+                self?.appendLog("5G Proxy: \(msg)")
+            }
+        }
+    }
+
+    func toggleProxy() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if isProxyRunning {
+            stopProxy()
+        } else {
+            startProxy()
+        }
+    }
+
+    func startProxy() {
+        localWiFiIP = LANServerScanner.wifiIPv4Address() ?? "Unavailable"
+        let port = UInt16(proxyPortText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 8080
+        do {
+            try cellularProxy.start(port: port)
+            startProxyStatsTimer()
+        } catch {
+            proxyStatusText = error.localizedDescription
+            appendLog("5G Proxy error: \(error.localizedDescription)")
+        }
+    }
+
+    func stopProxy() {
+        proxyStatsTask?.cancel()
+        proxyStatsTask = nil
+        cellularProxy.stop()
+        isProxyRunning = false
+        proxyActiveConns = 0
+        proxySpeedMbps = 0
+    }
+
+    private func startProxyStatsTimer() {
+        proxyStatsTask?.cancel()
+        var lastTotal: UInt64 = 0
+        proxyStatsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let snap = self.cellularProxy.snapshotBytes()
+                let total = snap.inBytes + snap.outBytes
+                let delta = total >= lastTotal ? (total - lastTotal) : 0
+                lastTotal = total
+                self.proxyActiveConns = self.cellularProxy.activeConnectionCount
+                self.proxyTotalMB = Double(total) / (1024.0 * 1024.0)
+                self.proxySpeedMbps = (Double(delta) * 8.0) / 1_000_000.0
+                self.localWiFiIP = LANServerScanner.wifiIPv4Address() ?? self.localWiFiIP
             }
         }
     }
@@ -233,7 +306,7 @@ final class AudioShareViewModel: ObservableObject {
     }
 
     private func updateIdleTimer() {
-        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && state.isActive
+        UIApplication.shared.isIdleTimerDisabled = keepScreenAwake && (state.isActive || isProxyRunning)
     }
 
     private func handleConnectionError(_ error: Error) {
